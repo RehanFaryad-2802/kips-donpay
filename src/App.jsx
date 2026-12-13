@@ -1301,7 +1301,16 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
             {screenshot ? (
               <div style={styles.galleryThumbWrap}>
                 <img src={screenshot} alt="" style={styles.galleryThumb} />
-                <button type="button" onClick={() => setScreenshot(null)} style={styles.removeImgBtn}>×</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm("Remove the attached payment screenshot?")) setScreenshot(null);
+                  }}
+                  aria-label="Remove payment screenshot"
+                  style={styles.removeImgBtn}
+                >
+                  ×
+                </button>
               </div>
             ) : (
               <label style={styles.uploadTile}>
@@ -1463,7 +1472,11 @@ function HomepageLinksEditor({ socialLinks, homeHeading, homeParagraph, onSave }
               <SocialLink url={url} />
               <button
                 type="button"
-                onClick={() => setLinks(links.filter((link) => link !== url))}
+                onClick={() => {
+                  if (window.confirm(`Remove this homepage link?\n${url}`)) {
+                    setLinks((current) => current.filter((link) => link !== url));
+                  }
+                }}
                 style={styles.copyBtn}
               >
                 Remove
@@ -1509,7 +1522,11 @@ function ProgrammeOptionsEditor({ options, onChange }) {
             {programme}
             <button
               type="button"
-              onClick={() => onChange(options.filter((option) => option !== programme))}
+              onClick={() => {
+                if (window.confirm(`Remove "${programme}" from the programme suggestions?`)) {
+                  onChange(options.filter((option) => option !== programme));
+                }
+              }}
               aria-label={`Remove ${programme}`}
               style={{ ...styles.copyBtn, marginLeft: 8 }}
             >
@@ -1534,6 +1551,7 @@ function AccountsEditor({ accounts, onChange }) {
   };
 
   const removeAccount = (type) => {
+    if (!window.confirm(`Remove the ${type} receiving account and its saved details?`)) return;
     const next = { ...accounts };
     delete next[type];
     onChange(next);
@@ -1587,7 +1605,18 @@ function AccountsEditor({ accounts, onChange }) {
               {acc.qrImage ? (
                 <div style={styles.galleryThumbWrap}>
                   <img src={acc.qrImage} alt="" style={styles.galleryThumb} />
-                  <button type="button" onClick={() => setAccount(type, { qrImage: null })} style={styles.removeImgBtn}>×</button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`Remove the saved ${type} QR image?`)) {
+                        setAccount(type, { qrImage: null });
+                      }
+                    }}
+                    aria-label={`Remove ${type} QR image`}
+                    style={styles.removeImgBtn}
+                  >
+                    ×
+                  </button>
                 </div>
               ) : (
                 <label style={styles.uploadTile}>
@@ -1764,7 +1793,11 @@ function NewCampaignForm({ onCancel, onCreate }) {
               image={img}
               selected={img.id === (bannerImageId || (images[0] && images[0].id))}
               onSelect={() => setBannerImageId(img.id)}
-              onRemove={() => removeImage(img.id)}
+              onRemove={() => {
+                if (window.confirm(`Remove this event photo${img.id === (bannerImageId || (images[0] && images[0].id)) ? " (currently selected as the banner)" : ""}?`)) {
+                  removeImage(img.id);
+                }
+              }}
             />
           ))}
           {images.length < MAX_EVENT_IMAGES && (
@@ -2076,7 +2109,11 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
               onUpdateCampaign({ bannerImageId: img.id });
               flash && flash("Banner image updated");
             }}
-            onRemove={() => removeImage(img.id)}
+            onRemove={() => {
+              if (window.confirm(`Remove this event photo${img.id === (campaign.bannerImageId || (images[0] && images[0].id)) ? " (currently selected as the banner)" : ""}?`)) {
+                removeImage(img.id);
+              }
+            }}
             onPreview={() => setLightbox(img.dataUrl)}
           />
         ))}
@@ -2353,7 +2390,11 @@ function AdminDonations({
                       <button
                         type="button"
                         disabled={savingLimit === limit.identityHash}
-                        onClick={() => updateLimit(limit, { exempt: true })}
+                        onClick={() => {
+                          if (window.confirm("Remove the cooldown timer for this browser/device on this event?")) {
+                            updateLimit(limit, { exempt: true });
+                          }
+                        }}
                         style={{ ...styles.secondaryBtn, borderColor: "#E08A8A", color: "#E08A8A" }}
                       >
                         Remove timer
