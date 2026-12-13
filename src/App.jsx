@@ -105,6 +105,12 @@ const BRAND_ACCENT = { color: "#E9B949", soft: "rgba(233,185,73,0.16)" };
 const MAX_EVENT_IMAGES = 8;
 const DONOR_PROFILE_KEY = "campus-fund-donor-profile";
 const DONATION_COOLDOWN_KEY = "campus-fund-donation-cooldown";
+const DONOR_DEVICE_KEY = "campus-fund-donor-device";
+const DEFAULT_SPAM_LIMIT_AFTER = 3;
+const DEFAULT_SPAM_COOLDOWN_HOURS = 2;
+const DEFAULT_HOME_HEADING = "What's happening on Kips Collage Skp";
+const DEFAULT_HOME_PARAGRAPH = "Pick an event, scan the QR code, send what you can, then log it below.";
+let temporaryDonorDeviceId = "";
 
 const loadDonorProfile = () => {
   try {
@@ -137,25 +143,38 @@ const markPaidDonation = (campaignId, profile) => {
   }
 };
 
-const getCooldownIdentity = (profile) =>
-  [profile.name, profile.accountName]
-    .map((value) => (value || "").trim().toLowerCase().replace(/\s+/g, " "))
-    .join("|");
+const getDonorDeviceId = () => {
+  try {
+    let deviceId = localStorage.getItem(DONOR_DEVICE_KEY);
+    if (!deviceId) {
+      deviceId = window.crypto && window.crypto.randomUUID
+        ? window.crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+      localStorage.setItem(DONOR_DEVICE_KEY, deviceId);
+    }
+    return deviceId;
+  } catch (error) {
+    if (!temporaryDonorDeviceId) {
+      temporaryDonorDeviceId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    }
+    return temporaryDonorDeviceId;
+  }
+};
 
-const loadDonationCooldown = (campaignId, profile) => {
+const loadDonationCooldown = (campaignId, deviceId) => {
   try {
     const stored = JSON.parse(localStorage.getItem(DONATION_COOLDOWN_KEY) || "{}");
-    const until = Number(stored[`${campaignId}:${getCooldownIdentity(profile)}`] || 0);
+    const until = Number(stored[`${campaignId}:${deviceId}`] || 0);
     return until > Date.now() ? until : null;
   } catch (error) {
     return null;
   }
 };
 
-const saveDonationCooldown = (campaignId, profile, until) => {
+const saveDonationCooldown = (campaignId, deviceId, until) => {
   try {
     const stored = JSON.parse(localStorage.getItem(DONATION_COOLDOWN_KEY) || "{}");
-    const key = `${campaignId}:${getCooldownIdentity(profile)}`;
+    const key = `${campaignId}:${deviceId}`;
     if (until > Date.now()) stored[key] = until;
     else delete stored[key];
     localStorage.setItem(DONATION_COOLDOWN_KEY, JSON.stringify(stored));
@@ -251,7 +270,11 @@ export default function CampusFund() {
   const [adminLoginError, setAdminLoginError] = useState("");
   const [campaigns, setCampaigns] = useState(null);
   const [donations, setDonations] = useState(null);
-  const [siteSettings, setSiteSettings] = useState({ socialLinks: [] });
+  const [siteSettings, setSiteSettings] = useState({
+    socialLinks: [],
+    homeHeading: DEFAULT_HOME_HEADING,
+    homeParagraph: DEFAULT_HOME_PARAGRAPH,
+  });
   const [siteSettingsLoadError, setSiteSettingsLoadError] = useState(false);
   const [selected, setSelected] = useState(null); // campaign id
   const [showHistory, setShowHistory] = useState(false);
@@ -277,7 +300,11 @@ export default function CampusFund() {
         const settingsRes = await fetch(`${API}/site-settings`);
         if (!settingsRes.ok) throw new Error("Settings request failed");
         const settings = await settingsRes.json();
-        setSiteSettings({ socialLinks: Array.isArray(settings.socialLinks) ? settings.socialLinks : [] });
+        setSiteSettings({
+          socialLinks: Array.isArray(settings.socialLinks) ? settings.socialLinks : [],
+          homeHeading: typeof settings.homeHeading === "string" ? settings.homeHeading : DEFAULT_HOME_HEADING,
+          homeParagraph: typeof settings.homeParagraph === "string" ? settings.homeParagraph : DEFAULT_HOME_PARAGRAPH,
+        });
         setSiteSettingsLoadError(false);
       } catch (error) {
         setSiteSettingsLoadError(true);
@@ -406,9 +433,11 @@ export default function CampusFund() {
       if (!res.ok) throw new Error("Failed");
       const updated = await res.json();
       setCampaigns((prev) => prev.map((c) => (c.id === campaignId ? updated : c)));
+      return updated;
     } catch (e) {
       flash("Could not save that change — reloading");
       load();
+      return null;
     }
   };
 
@@ -421,11 +450,16 @@ export default function CampusFund() {
       });
       if (!res.ok) throw new Error("Failed");
       const saved = await res.json();
-      setSiteSettings(saved);
+      setSiteSettings({
+        socialLinks: Array.isArray(saved.socialLinks) ? saved.socialLinks : [],
+        homeHeading: typeof saved.homeHeading === "string" ? saved.homeHeading : DEFAULT_HOME_HEADING,
+        homeParagraph: typeof saved.homeParagraph === "string" ? saved.homeParagraph : DEFAULT_HOME_PARAGRAPH,
+      });
       setSiteSettingsLoadError(false);
-      flash("Homepage social links saved");
+      flash("Homepage settings saved");
     } catch (e) {
-      flash("Could not save homepage links — check the database migration and try again");
+      flash("Could not save homepage settings — check the database migration and try again");
+      throw e;
     }
   };
 
@@ -646,6 +680,7 @@ export default function CampusFund() {
             onDelete={deleteDonation}
             onLoadRateLimits={loadDonationLimits}
             onUpdateRateLimit={updateDonationLimit}
+            onUpdateCampaign={(patch) => updateCampaign(donationCampaignId, patch)}
           />
         )}
 
@@ -683,8 +718,8 @@ function DonorList({ campaigns, raisedTotal, onOpen, siteSettings }) {
   );
   return (
     <div>
-      <h1 style={{ ...styles.h1, textAlign: "center" }} className="cf-h1">What's happening on Kips Collage Skp</h1>
-      <p style={{ ...styles.lead, textAlign: "center" }}>Pick an event, scan the QR code, send what you can, then log it below.</p>
+      <h1 style={{ ...styles.h1, textAlign: "center" }} className="cf-h1">{siteSettings.homeHeading}</h1>
+      <p style={{ ...styles.lead, textAlign: "center" }}>{siteSettings.homeParagraph}</p>
 
       {open.length === 0 && (
         <EmptyState text="No events open right now. Check back once one is posted." />
@@ -910,6 +945,7 @@ function ThemeIntroEffect({ theme, title, campaignId }) {
 
 function DonorDetail({ campaign, onBack, onSubmit }) {
   const savedProfile = loadDonorProfile();
+  const [deviceId] = useState(getDonorDeviceId);
   const [form, setForm] = useState({
     name: savedProfile.name || "",
     accountName: savedProfile.accountName || "",
@@ -921,7 +957,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
   const [lightbox, setLightbox] = useState(null);
   const [sent, setSent] = useState(() => hasPaidDonation(campaign.id, savedProfile));
   const [submitting, setSubmitting] = useState(false);
-  const [cooldownUntil, setCooldownUntil] = useState(() => loadDonationCooldown(campaign.id, savedProfile));
+  const [cooldownUntil, setCooldownUntil] = useState(() => loadDonationCooldown(campaign.id, deviceId));
   const [clock, setClock] = useState(Date.now());
   const [cooldownChecking, setCooldownChecking] = useState(false);
   const [cooldownCheckError, setCooldownCheckError] = useState("");
@@ -937,28 +973,20 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
     let active = true;
     let debounceTimer;
     let pollTimer;
-    const donorName = form.name.trim();
-    const accountName = form.accountName.trim();
-    const profile = { name: donorName, accountName };
-
-    if (!donorName || !accountName) {
-      setCooldownUntil(null);
-      setCooldownChecking(false);
-      setCooldownCheckError("");
-      return undefined;
-    }
-
     const syncCooldown = async (initialCheck) => {
       if (initialCheck) setCooldownChecking(true);
       try {
-        const params = new URLSearchParams({ campaignId: campaign.id, donorName, accountName });
-        const response = await fetch(`${API}/donations/limit?${params}`, { cache: "no-store" });
+        const params = new URLSearchParams({ campaignId: campaign.id });
+        const response = await fetch(`${API}/donations/limit?${params}`, {
+          cache: "no-store",
+          headers: { "x-donor-device-id": deviceId },
+        });
         if (!response.ok) throw new Error("Timer check failed");
         const currentLimit = await response.json();
         if (!active) return;
         const deadline = currentLimit.blockedUntil ? Date.parse(currentLimit.blockedUntil) : 0;
         const nextCooldown = !currentLimit.exempt && deadline > Date.now() ? deadline : null;
-        saveDonationCooldown(campaign.id, profile, nextCooldown || 0);
+        saveDonationCooldown(campaign.id, deviceId, nextCooldown || 0);
         setCooldownUntil(nextCooldown);
         setCooldownCheckError("");
       } catch (error) {
@@ -978,7 +1006,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
       clearTimeout(debounceTimer);
       clearInterval(pollTimer);
     };
-  }, [campaign.id, form.name, form.accountName]);
+  }, [campaign.id, deviceId]);
 
   useEffect(() => {
     if (!cooldownUntil) return undefined;
@@ -986,12 +1014,12 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
       const currentTime = Date.now();
       setClock(currentTime);
       if (cooldownUntil <= currentTime) {
-        saveDonationCooldown(campaign.id, { name: form.name, accountName: form.accountName }, 0);
+        saveDonationCooldown(campaign.id, deviceId, 0);
         setCooldownUntil(null);
       }
     }, 1000);
     return () => clearInterval(timer);
-  }, [campaign.id, cooldownUntil, form.name, form.accountName]);
+  }, [campaign.id, cooldownUntil, deviceId]);
 
   useEffect(() => {
     try {
@@ -1057,6 +1085,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
     try {
       const created = await onSubmit({
         campaignId: campaign.id,
+        deviceId,
         donorName: form.name.trim(),
         accountName: form.accountName.trim(),
         programme: form.programme.trim(),
@@ -1068,7 +1097,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
       const blockedUntil = created.rateLimit && created.rateLimit.blockedUntil
         ? new Date(created.rateLimit.blockedUntil).getTime()
         : 0;
-      saveDonationCooldown(campaign.id, form, blockedUntil);
+      saveDonationCooldown(campaign.id, deviceId, blockedUntil);
       setCooldownUntil(blockedUntil || null);
       markPaidDonation(campaign.id, form);
       addToMyHistory({
@@ -1090,9 +1119,9 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
     } catch (e) {
       if (e.rateLimited && e.retryAt) {
         const blockedUntil = new Date(e.retryAt).getTime();
-        saveDonationCooldown(campaign.id, form, blockedUntil);
+        saveDonationCooldown(campaign.id, deviceId, blockedUntil);
         setCooldownUntil(blockedUntil);
-        setError("This event has reached its contribution limit for your name and payment account.");
+        setError("This event has reached its contribution limit for this browser or device.");
       }
     } finally {
       setSubmitting(false);
@@ -1144,6 +1173,23 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         </div>
       )}
       <p style={styles.lead}>{campaign.description}</p>
+      {campaign.perPersonAmount > 0 && (
+        <div style={{ ...styles.scheduleBox, marginBottom: 18 }}>
+          <div>
+            <div style={styles.donorDept}>Suggested amount per person</div>
+            <div style={{ display: "flex", gap: 10, alignItems: "baseline", marginTop: 4 }}>
+              {campaign.originalPerPersonAmount > campaign.perPersonAmount && (
+                <span style={{ color: "var(--muted)", textDecoration: "line-through" }}>
+                  {currency(campaign.originalPerPersonAmount)}
+                </span>
+              )}
+              {campaign.perPersonAmount > 0 && (
+                <strong style={{ color: theme.color, fontSize: 18 }}>{currency(campaign.perPersonAmount)}</strong>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {lightbox && (
         <div style={styles.lightboxOverlay} onClick={() => setLightbox(null)}>
@@ -1292,7 +1338,12 @@ function AdminList({
       {siteSettingsLoadError && (
         <div style={styles.error}>Homepage links could not be loaded. Check the site-settings database migration and reload.</div>
       )}
-      <HomepageLinksEditor socialLinks={siteSettings.socialLinks} onSave={onSaveSiteSettings} />
+      <HomepageLinksEditor
+        socialLinks={siteSettings.socialLinks}
+        homeHeading={siteSettings.homeHeading}
+        homeParagraph={siteSettings.homeParagraph}
+        onSave={onSaveSiteSettings}
+      />
       {campaigns.length === 0 ? (
         <div>
           <EmptyState text="No events yet. Create one, or load sample data to see how it works." />
@@ -1334,15 +1385,19 @@ function AdminList({
   );
 }
 
-function HomepageLinksEditor({ socialLinks, onSave }) {
+function HomepageLinksEditor({ socialLinks, homeHeading, homeParagraph, onSave }) {
   const [links, setLinks] = useState(socialLinks);
   const [newUrl, setNewUrl] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [heading, setHeading] = useState(homeHeading);
+  const [paragraph, setParagraph] = useState(homeParagraph);
 
   useEffect(() => {
     setLinks(socialLinks);
-  }, [socialLinks]);
+    setHeading(homeHeading);
+    setParagraph(homeParagraph);
+  }, [socialLinks, homeHeading, homeParagraph]);
 
   const addLink = () => {
     const url = newUrl.trim();
@@ -1361,8 +1416,11 @@ function HomepageLinksEditor({ socialLinks, onSave }) {
 
   const saveLinks = async () => {
     setSaving(true);
+    setError("");
     try {
-      await onSave({ socialLinks: links });
+      await onSave({ socialLinks: links, homeHeading: heading, homeParagraph: paragraph });
+    } catch (error) {
+      setError("Could not save homepage settings. Check the connection and try again.");
     } finally {
       setSaving(false);
     }
@@ -1370,6 +1428,22 @@ function HomepageLinksEditor({ socialLinks, onSave }) {
 
   return (
     <div style={{ ...styles.scheduleBox, flexDirection: "column", alignItems: "stretch", marginBottom: 20 }}>
+      <Field label="Homepage heading">
+        <input
+          style={styles.input}
+          value={heading}
+          onChange={(event) => setHeading(event.target.value)}
+          placeholder={DEFAULT_HOME_HEADING}
+        />
+      </Field>
+      <Field label="Homepage paragraph">
+        <textarea
+          style={{ ...styles.input, minHeight: 72, resize: "vertical" }}
+          value={paragraph}
+          onChange={(event) => setParagraph(event.target.value)}
+          placeholder={DEFAULT_HOME_PARAGRAPH}
+        />
+      </Field>
       <div style={{ display: "flex", gap: 8 }}>
         <input
           style={styles.input}
@@ -1536,7 +1610,8 @@ function AccountsEditor({ accounts, onChange }) {
 function NewCampaignForm({ onCancel, onCreate }) {
   const [form, setForm] = useState({
     title: "", description: "", goal: "",
-    venue: "", venueUrl: "", eventDate: "", perPersonAmount: "",
+    venue: "", venueUrl: "", eventDate: "", perPersonAmount: "", originalPerPersonAmount: "",
+    spamLimitAfter: DEFAULT_SPAM_LIMIT_AFTER, spamCooldownHours: DEFAULT_SPAM_COOLDOWN_HOURS,
     programmeOptions: [...PROGRAMMES],
   });
   const [themeId, setThemeId] = useState("general");
@@ -1601,6 +1676,9 @@ function NewCampaignForm({ onCancel, onCreate }) {
         ...form,
         goal: Number(form.goal) || 0,
         perPersonAmount: Number(form.perPersonAmount) || 0,
+        originalPerPersonAmount: Number(form.originalPerPersonAmount) || 0,
+        spamLimitAfter: Number(form.spamLimitAfter) || DEFAULT_SPAM_LIMIT_AFTER,
+        spamCooldownHours: Number(form.spamCooldownHours) || DEFAULT_SPAM_COOLDOWN_HOURS,
         programmeOptions: form.programmeOptions,
         bannerImageId: bannerImageId || (images[0] && images[0].id) || "",
         images,
@@ -1666,6 +1744,9 @@ function NewCampaignForm({ onCancel, onCreate }) {
         </Field>
         <Field label="Suggested amount per person (optional)">
           <input style={styles.input} type="number" min="0" value={form.perPersonAmount} onChange={(e) => setForm({ ...form, perPersonAmount: e.target.value })} placeholder="e.g. 500" />
+        </Field>
+        <Field label="Original amount before discount (optional)">
+          <input style={styles.input} type="number" min="0" value={form.originalPerPersonAmount} onChange={(e) => setForm({ ...form, originalPerPersonAmount: e.target.value })} placeholder="e.g. 2500" />
         </Field>
         <Field label="Event date (when will the event happen)">
           <input style={styles.input} type="datetime-local" value={form.eventDate} onChange={(e) => setForm({ ...form, eventDate: e.target.value })} />
@@ -1742,7 +1823,9 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
   );
   const [scheduleForm, setScheduleForm] = useState({
     venue: campaign.venue || "", venueUrl: campaign.venueUrl || "",
-    eventDate: campaign.eventDate || "", perPersonAmount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
+    eventDate: campaign.eventDate || "",
+    perPersonAmount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
+    originalPerPersonAmount: campaign.originalPerPersonAmount ? String(campaign.originalPerPersonAmount) : "",
   });
   const [themeDraft, setThemeDraft] = useState(campaign.theme || "general");
 
@@ -1787,7 +1870,9 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
   const startEditSchedule = () => {
     setScheduleForm({
       venue: campaign.venue || "", venueUrl: campaign.venueUrl || "",
-      eventDate: campaign.eventDate || "", perPersonAmount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
+      eventDate: campaign.eventDate || "",
+      perPersonAmount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
+      originalPerPersonAmount: campaign.originalPerPersonAmount ? String(campaign.originalPerPersonAmount) : "",
     });
     setThemeDraft(campaign.theme || "general");
     setEditingSchedule(true);
@@ -1800,6 +1885,7 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
       venueUrl: scheduleForm.venueUrl.trim(),
       eventDate: scheduleForm.eventDate,
       perPersonAmount: Number(scheduleForm.perPersonAmount) || 0,
+      originalPerPersonAmount: Number(scheduleForm.originalPerPersonAmount) || 0,
       theme: themeDraft,
     });
     setEditingSchedule(false);
@@ -1941,6 +2027,9 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
           <Field label="Suggested amount per person (optional)">
             <input style={styles.input} type="number" min="0" value={scheduleForm.perPersonAmount} onChange={(e) => setScheduleForm({ ...scheduleForm, perPersonAmount: e.target.value })} placeholder="e.g. 500" />
           </Field>
+          <Field label="Original amount before discount (optional)">
+            <input style={styles.input} type="number" min="0" value={scheduleForm.originalPerPersonAmount} onChange={(e) => setScheduleForm({ ...scheduleForm, originalPerPersonAmount: e.target.value })} placeholder="e.g. 2500" />
+          </Field>
           <Field label="Event date (when will the event happen)">
             <input style={styles.input} type="datetime-local" value={scheduleForm.eventDate} onChange={(e) => setScheduleForm({ ...scheduleForm, eventDate: e.target.value })} />
           </Field>
@@ -1958,7 +2047,17 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
               {schedule && <div style={styles.donorDept}>{schedule}</div>}
               <div style={styles.donorDept}>{campaign.venue || "No venue set"}</div>
               {campaign.venueUrl && <a href={campaign.venueUrl} target="_blank" rel="noopener noreferrer" style={styles.link}>Open in Google Maps ↗</a>}
-              {campaign.perPersonAmount > 0 && <div style={styles.donorDept}>Suggested per person: {currency(campaign.perPersonAmount)}</div>}
+              {campaign.perPersonAmount > 0 && (
+                <div style={{ ...styles.donorDept, color: "var(--accent)" }}>
+                  Suggested per person:{" "}
+                  {campaign.originalPerPersonAmount > campaign.perPersonAmount && (
+                    <span style={{ color: "var(--muted)", textDecoration: "line-through", marginRight: 6 }}>
+                      {currency(campaign.originalPerPersonAmount)}
+                    </span>
+                  )}
+                  <strong>{currency(campaign.perPersonAmount)}</strong>
+                </div>
+              )}
             </div>
           </div>
           <button onClick={startEditSchedule} style={styles.secondaryBtn}>Edit</button>
@@ -2006,7 +2105,7 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
 }
 
 function AdminDonations({
-  campaign, donations, onBack, onVerify, onDelete, onLoadRateLimits, onUpdateRateLimit,
+  campaign, donations, onBack, onVerify, onDelete, onLoadRateLimits, onUpdateRateLimit, onUpdateCampaign,
 }) {
   const [search, setSearch] = useState("");
   const [lightbox, setLightbox] = useState(null);
@@ -2015,7 +2114,21 @@ function AdminDonations({
   const [rateLimitsError, setRateLimitsError] = useState("");
   const [cooldownDrafts, setCooldownDrafts] = useState({});
   const [savingLimit, setSavingLimit] = useState(null);
+  const [spamPolicy, setSpamPolicy] = useState({
+    limitAfter: String(campaign && campaign.spamLimitAfter || DEFAULT_SPAM_LIMIT_AFTER),
+    cooldownHours: String(campaign && campaign.spamCooldownHours || DEFAULT_SPAM_COOLDOWN_HOURS),
+  });
+  const [savingPolicy, setSavingPolicy] = useState(false);
+  const [policyError, setPolicyError] = useState("");
   const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    if (!campaign) return undefined;
+    setSpamPolicy({
+      limitAfter: String(campaign.spamLimitAfter || DEFAULT_SPAM_LIMIT_AFTER),
+      cooldownHours: String(campaign.spamCooldownHours || DEFAULT_SPAM_COOLDOWN_HOURS),
+    });
+  }, [campaign && campaign.id, campaign && campaign.spamLimitAfter, campaign && campaign.spamCooldownHours]);
 
   useEffect(() => {
     if (!campaign) return undefined;
@@ -2033,7 +2146,7 @@ function AdminDonations({
         if (active) setRateLimitsLoading(false);
       });
     return () => { active = false; };
-  }, [campaign && campaign.id]);
+  }, [campaign && campaign.id, campaign && campaign.spamLimitAfter]);
 
   useEffect(() => {
     if (!rateLimits.some((limit) => !limit.exempt && limit.blockedUntil && Date.parse(limit.blockedUntil) > now)) {
@@ -2058,6 +2171,28 @@ function AdminDonations({
       setRateLimitsError(error.message || "Could not update this timer.");
     } finally {
       setSavingLimit(null);
+    }
+  };
+
+  const saveSpamPolicy = async (event) => {
+    event.preventDefault();
+    const limitAfter = Number(spamPolicy.limitAfter);
+    const cooldownHours = Number(spamPolicy.cooldownHours);
+    if (!Number.isInteger(limitAfter) || limitAfter < 1 || limitAfter > 100) {
+      setPolicyError("Set the submission threshold to a whole number from 1 to 100.");
+      return;
+    }
+    if (!Number.isFinite(cooldownHours) || cooldownHours < 1 || cooldownHours > 720) {
+      setPolicyError("Set the cooldown from 1 to 720 hours.");
+      return;
+    }
+    setSavingPolicy(true);
+    setPolicyError("");
+    try {
+      const saved = await onUpdateCampaign({ spamLimitAfter: limitAfter, spamCooldownHours: cooldownHours });
+      if (!saved) setPolicyError("Could not save this event's spam protection settings.");
+    } finally {
+      setSavingPolicy(false);
     }
   };
 
@@ -2119,8 +2254,38 @@ function AdminDonations({
       <section style={styles.rateLimitPanel}>
         <h2 style={styles.rateLimitHeading}>Spam protection</h2>
         <p style={styles.rateLimitHelp}>
-          Donors are identified by their entered name and payment-account name. Default: after 3 accepted contributions, one more is allowed every 2 hours; admins can change the timer.
+          Attempts are counted per browser or device for this event, not by entered names. Clearing browser storage or switching devices creates a new identifier.
         </p>
+        <form onSubmit={saveSpamPolicy} style={{ ...styles.form, marginBottom: 16 }}>
+          <div style={styles.formRow2} className="cf-form-row2">
+            <Field label="Start cooldown after this many accepted submissions">
+              <input
+                style={styles.input}
+                type="number"
+                min="1"
+                max="100"
+                step="1"
+                value={spamPolicy.limitAfter}
+                onChange={(event) => setSpamPolicy((current) => ({ ...current, limitAfter: event.target.value }))}
+              />
+            </Field>
+            <Field label="Cooldown duration (hours)">
+              <input
+                style={styles.input}
+                type="number"
+                min="1"
+                max="720"
+                step="0.5"
+                value={spamPolicy.cooldownHours}
+                onChange={(event) => setSpamPolicy((current) => ({ ...current, cooldownHours: event.target.value }))}
+              />
+            </Field>
+          </div>
+          <button type="submit" style={styles.primaryBtn} disabled={savingPolicy}>
+            {savingPolicy ? "Saving…" : "Save spam protection"}
+          </button>
+          {policyError && <div style={styles.error}>{policyError}</div>}
+        </form>
         {rateLimitsLoading ? (
           <div style={styles.hint}>Loading donor timers…</div>
         ) : rateLimits.length === 0 ? (
@@ -2129,7 +2294,7 @@ function AdminDonations({
           <ul style={styles.rateLimitList}>
             {rateLimits.map((limit) => {
               const blocked = !limit.exempt && limit.blockedUntil && Date.parse(limit.blockedUntil) > now;
-              const draft = cooldownDrafts[limit.identityHash] ?? Math.max(2, Math.ceil(limit.cooldownMs / (60 * 60 * 1000)));
+              const draft = cooldownDrafts[limit.identityHash] ?? Math.max(1, Math.ceil(limit.cooldownMs / (60 * 60 * 1000)));
               return (
                 <li key={limit.identityHash} style={styles.rateLimitRow} className="cf-rate-limit-row">
                   <div style={{ minWidth: 0, flex: 1 }}>
@@ -2141,7 +2306,7 @@ function AdminDonations({
                       {limit.donorName}
                     </button>
                     <div style={styles.donorDept}>
-                      Payment account:{" "}
+                      Latest payment-account name:{" "}
                       <button
                         type="button"
                         onClick={() => setSearch(limit.accountName)}
@@ -2164,7 +2329,7 @@ function AdminDonations({
                       Hours
                       <input
                         type="number"
-                        min="2"
+                        min="1"
                         max="720"
                         step="1"
                         value={draft}
@@ -2198,7 +2363,7 @@ function AdminDonations({
                       type="button"
                       disabled={savingLimit === limit.identityHash}
                       onClick={() => {
-                        if (window.confirm(`Remove ${limit.donorName}'s spam record from admin? Their matching contributions will be hidden and marked as removed due to spam.`)) {
+                        if (window.confirm(`Remove this browser/device's spam record from admin? Its matching contributions will be hidden and marked as removed due to spam.`)) {
                           updateLimit(limit, { removeFromAdmin: true });
                         }
                       }}

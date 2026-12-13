@@ -8,10 +8,9 @@ export const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPAB
 
 export const genId = () => crypto.randomBytes(6).toString("hex");
 
-export const donorIdentityHash = (donorName, accountName) => {
-  const normalize = (value) => String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+export const rateLimitIdentityHash = (deviceId) => {
   return crypto.createHash("sha256")
-    .update(`${normalize(donorName)}\0${normalize(accountName)}`)
+    .update(String(deviceId || "").trim())
     .digest("hex");
 };
 

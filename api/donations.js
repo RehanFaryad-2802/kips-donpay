@@ -1,6 +1,7 @@
-import { readDB, genId, supabase, donorIdentityHash } from "./_db.js";
+import { readDB, genId, supabase, rateLimitIdentityHash } from "./_db.js";
 
-const DONATION_COOLDOWN_MS = 2 * 60 * 60 * 1000;
+const DEFAULT_SPAM_LIMIT_AFTER = 3;
+const DEFAULT_SPAM_COOLDOWN_HOURS = 2;
 
 export default async function handler(req, res) {
   if (req.method === "GET") {
@@ -9,22 +10,54 @@ export default async function handler(req, res) {
     const list = campaignId
       ? db.donations.filter((d) => d.campaignId === campaignId)
       : db.donations;
-    return res.status(200).json(list);
+    return res.status(200).json(list.map((item) => {
+      const donation = { ...item };
+      delete donation.rateLimitIdentityHash;
+      return donation;
+    }));
   }
 
   if (req.method === "POST") {
-    const { campaignId, donorName, accountName, programme, amount } = req.body || {};
-    if (!campaignId || !donorName || !accountName || !programme || !amount) {
+    const { campaignId, donorName, accountName, programme, amount, deviceId } = req.body || {};
+    if (
+      !campaignId ||
+      typeof donorName !== "string" ||
+      !donorName.trim() ||
+      typeof accountName !== "string" ||
+      !accountName.trim() ||
+      typeof programme !== "string" ||
+      !programme.trim() ||
+      !Number.isFinite(Number(amount)) ||
+      Number(amount) <= 0 ||
+      typeof deviceId !== "string" ||
+      !deviceId.trim() ||
+      deviceId.length > 200
+    ) {
       return res.status(400).json({ error: "Missing required fields" });
     }
-    const donation = { ...req.body, id: genId(), status: "unverified", createdAt: Date.now() };
+    const db = await readDB();
+    const campaign = db.campaigns.find((item) => item.id === campaignId);
+    if (!campaign) return res.status(404).json({ error: "Event not found" });
+    const identityHash = rateLimitIdentityHash(deviceId);
+    const limitAfter = Number(campaign.spamLimitAfter) || DEFAULT_SPAM_LIMIT_AFTER;
+    const cooldownHours = Number(campaign.spamCooldownHours) || DEFAULT_SPAM_COOLDOWN_HOURS;
+    const donationFields = { ...req.body };
+    delete donationFields.deviceId;
+    const donation = {
+      ...donationFields,
+      rateLimitIdentityHash: identityHash,
+      id: genId(),
+      status: "unverified",
+      createdAt: Date.now(),
+    };
     const { data, error } = await supabase.rpc("submit_campaign_donation", {
       p_campaign_id: campaignId,
-      p_identity_hash: donorIdentityHash(donorName, accountName),
+      p_identity_hash: identityHash,
       p_donor_name: donorName.trim(),
       p_account_name: accountName.trim(),
       p_donation: donation,
-      p_default_cooldown_ms: DONATION_COOLDOWN_MS,
+      p_limit_after: limitAfter,
+      p_default_cooldown_ms: Math.round(cooldownHours * 60 * 60 * 1000),
     });
     if (error) throw error;
     if (!data.allowed) {
@@ -34,7 +67,9 @@ export default async function handler(req, res) {
         rateLimit: data.rateLimit,
       });
     }
-    return res.status(201).json({ ...data.donation, rateLimit: data.rateLimit });
+    const publicDonation = { ...data.donation };
+    delete publicDonation.rateLimitIdentityHash;
+    return res.status(201).json({ ...publicDonation, rateLimit: data.rateLimit });
   }
 
   res.status(405).json({ error: "Method not allowed" });
