@@ -481,6 +481,10 @@ export default function CampusFund() {
             donations={donations.filter((d) => d.campaignId === activeCampaign.id)}
             onBack={() => setSelected(null)}
             onToggleClose={() => closeCampaign(activeCampaign.id)}
+            onToggleVisibility={() => {
+              updateCampaign(activeCampaign.id, { hiddenFromUsers: !activeCampaign.hiddenFromUsers });
+              flash(activeCampaign.hiddenFromUsers ? "Event shown to users" : "Event hidden from users");
+            }}
             onDelete={() => deleteCampaign(activeCampaign.id)}
             onUpdateCampaign={(patch) => updateCampaign(activeCampaign.id, patch)}
             onVerify={verifyDonation}
@@ -495,8 +499,9 @@ export default function CampusFund() {
 const CLOSED_VISIBLE_MS = 12 * 60 * 60 * 1000; // how long a closed event still shows to donors
 
 function DonorList({ campaigns, raisedTotal, onOpen }) {
-  const open = campaigns.filter((c) => !c.closed);
-  const closed = campaigns.filter(
+  const visibleCampaigns = campaigns.filter((c) => !c.hiddenFromUsers);
+  const open = visibleCampaigns.filter((c) => !c.closed);
+  const closed = visibleCampaigns.filter(
     (c) => c.closed && (!c.closedAt || Date.now() - c.closedAt < CLOSED_VISIBLE_MS)
   );
   return (
@@ -855,9 +860,9 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
             </Field>
             <Field label="Programme">
               <>
-                <input style={styles.input} list="donor-programmes" value={form.programme} onChange={(e) => setForm({ ...form, programme: e.target.value })} placeholder="Choose or enter a programme, e.g. CS" />
-                <datalist id="donor-programmes">
-                  {PROGRAMMES.map((programme) => <option key={programme} value={programme} />)}
+                <input style={styles.input} list={`donor-programmes-${campaign.id}`} value={form.programme} onChange={(e) => setForm({ ...form, programme: e.target.value })} placeholder="Choose or enter a programme, e.g. CS" />
+                <datalist id={`donor-programmes-${campaign.id}`}>
+                  {(Array.isArray(campaign.programmeOptions) ? campaign.programmeOptions : PROGRAMMES).map((programme) => <option key={programme} value={programme} />)}
                 </datalist>
               </>
             </Field>
@@ -920,12 +925,58 @@ function AdminList({ campaigns, raisedTotal, onNew, onOpen, onSeed }) {
                 <div style={styles.adminRowRight} className="cf-admin-row-right">
                   <div style={styles.donorAmount}>{currency(raisedTotal(c.id))}</div>
                   {c.closed && <div style={styles.closedTag}>Closed</div>}
+                  {c.hiddenFromUsers && (
+                    <span style={{ ...styles.themeBadge, background: "rgba(224,101,95,0.18)", color: "#E0645F" }}>
+                      Hidden from users
+                    </span>
+                  )}
                 </div>
               </button>
             );
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+function ProgrammeOptionsEditor({ options, onChange }) {
+  const [newProgramme, setNewProgramme] = useState("");
+
+  const addProgramme = () => {
+    const programme = newProgramme.trim();
+    if (!programme || options.some((option) => option.toLowerCase() === programme.toLowerCase())) return;
+    onChange([...options, programme]);
+    setNewProgramme("");
+  };
+
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+        <input
+          style={styles.input}
+          value={newProgramme}
+          onChange={(e) => setNewProgramme(e.target.value)}
+          placeholder="e.g. Data Science"
+        />
+        <button type="button" onClick={addProgramme} style={styles.secondaryBtn}>Add</button>
+      </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {options.map((programme) => (
+          <span key={programme} style={{ ...styles.themeBadge, background: "var(--surface)", color: "var(--text)", border: "1px solid var(--border)" }}>
+            {programme}
+            <button
+              type="button"
+              onClick={() => onChange(options.filter((option) => option !== programme))}
+              aria-label={`Remove ${programme}`}
+              style={{ ...styles.copyBtn, marginLeft: 8 }}
+            >
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+      <div style={styles.hint}>Donors can still type a programme that is not listed.</div>
     </div>
   );
 }
@@ -1018,6 +1069,7 @@ function NewCampaignForm({ onCancel, onCreate }) {
   const [form, setForm] = useState({
     title: "", description: "", goal: "",
     venue: "", venueUrl: "", eventDate: "", perPersonAmount: "",
+    programmeOptions: [...PROGRAMMES],
   });
   const [themeId, setThemeId] = useState("general");
   const [themeTouched, setThemeTouched] = useState(false);
@@ -1077,6 +1129,7 @@ function NewCampaignForm({ onCancel, onCreate }) {
         ...form,
         goal: Number(form.goal) || 0,
         perPersonAmount: Number(form.perPersonAmount) || 0,
+        programmeOptions: form.programmeOptions,
         images,
         accounts: validAccounts,
         theme: themeId,
@@ -1096,6 +1149,12 @@ function NewCampaignForm({ onCancel, onCreate }) {
         </Field>
         <Field label="Description">
           <textarea style={{ ...styles.input, minHeight: 70, resize: "vertical" }} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="e.g. Contributions for refreshments and stage setup" />
+        </Field>
+        <Field label="Programme suggestions for this event">
+          <ProgrammeOptionsEditor
+            options={form.programmeOptions}
+            onChange={(programmeOptions) => setForm({ ...form, programmeOptions })}
+          />
         </Field>
 
         <div style={styles.sectionDivider}>Theme</div>
@@ -1167,17 +1226,30 @@ function NewCampaignForm({ onCancel, onCreate }) {
   );
 }
 
-function AdminDetail({ campaign, donations, onBack, onToggleClose, onDelete, onUpdateCampaign, onVerify, flash }) {
+function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisibility, onDelete, onUpdateCampaign, onVerify, flash }) {
   const total = donations.reduce((s, d) => s + Number(d.amount), 0);
   const images = campaign.images || [];
   const [lightbox, setLightbox] = useState(null);
   const [imgError, setImgError] = useState("");
   const [editingSchedule, setEditingSchedule] = useState(false);
+  const [editingDescription, setEditingDescription] = useState(false);
+  const [descriptionDraft, setDescriptionDraft] = useState(campaign.description || "");
+  const [editingProgrammes, setEditingProgrammes] = useState(false);
+  const [programmeDraft, setProgrammeDraft] = useState(
+    Array.isArray(campaign.programmeOptions) ? campaign.programmeOptions : PROGRAMMES
+  );
   const [scheduleForm, setScheduleForm] = useState({
     venue: campaign.venue || "", venueUrl: campaign.venueUrl || "",
     eventDate: campaign.eventDate || "", perPersonAmount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
   });
   const [themeDraft, setThemeDraft] = useState(campaign.theme || "general");
+
+  useEffect(() => {
+    setDescriptionDraft(campaign.description || "");
+    setEditingDescription(false);
+    setProgrammeDraft(Array.isArray(campaign.programmeOptions) ? campaign.programmeOptions : PROGRAMMES);
+    setEditingProgrammes(false);
+  }, [campaign.id]);
 
   const handleFiles = async (e) => {
     const files = Array.from(e.target.files || []);
@@ -1236,6 +1308,20 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onDelete, onU
     flash && flash("Event details updated");
   };
 
+  const saveDescription = (e) => {
+    e.preventDefault();
+    onUpdateCampaign({ description: descriptionDraft.trim() });
+    setEditingDescription(false);
+    flash && flash("Description updated");
+  };
+
+  const saveProgrammes = (e) => {
+    e.preventDefault();
+    onUpdateCampaign({ programmeOptions: programmeDraft });
+    setEditingProgrammes(false);
+    flash && flash("Programme options updated");
+  };
+
   const schedule = formatSchedule(campaign.eventDate);
   const theme = getTheme(campaign.theme);
 
@@ -1246,6 +1332,9 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onDelete, onU
         <h1 style={styles.h1} className="cf-h1">{campaign.title}</h1>
         <div style={{ display: "flex", gap: 8 }}>
           <button onClick={onToggleClose} style={styles.secondaryBtn}>{campaign.closed ? "Reopen event" : "Close event"}</button>
+          <button onClick={onToggleVisibility} style={styles.secondaryBtn}>
+            {campaign.hiddenFromUsers ? "Show to users" : "Hide from users"}
+          </button>
           <button
             onClick={() => {
               if (window.confirm(`Delete "${campaign.title}"? This also removes its ${donations.length} logged donation(s). This can't be undone.`)) {
@@ -1258,6 +1347,68 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onDelete, onU
           </button>
         </div>
       </div>
+
+      <div style={styles.sectionDivider}>Description</div>
+      {editingDescription ? (
+        <form onSubmit={saveDescription} style={{ ...styles.form, marginBottom: 20 }}>
+          <Field label="Event description">
+            <textarea
+              style={{ ...styles.input, minHeight: 90, resize: "vertical" }}
+              value={descriptionDraft}
+              onChange={(e) => setDescriptionDraft(e.target.value)}
+              placeholder="e.g. Contributions for refreshments and stage setup"
+            />
+          </Field>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button type="submit" style={styles.primaryBtn}>Save description</button>
+            <button type="button" onClick={() => setEditingDescription(false)} style={styles.secondaryBtn}>Cancel</button>
+          </div>
+        </form>
+      ) : (
+        <div style={{ ...styles.scheduleBox, justifyContent: "space-between", marginBottom: 20 }}>
+          <div style={styles.donorDept}>{campaign.description || "No description set."}</div>
+          <button onClick={() => { setDescriptionDraft(campaign.description || ""); setEditingDescription(true); }} style={styles.secondaryBtn}>
+            Edit description
+          </button>
+        </div>
+      )}
+
+      <div style={styles.sectionDivider}>Programme options</div>
+      {editingProgrammes ? (
+        <form onSubmit={saveProgrammes} style={{ ...styles.form, marginBottom: 20 }}>
+          <Field label="Suggested programmes for this event">
+            <ProgrammeOptionsEditor options={programmeDraft} onChange={setProgrammeDraft} />
+          </Field>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button type="submit" style={styles.primaryBtn}>Save programme options</button>
+            <button
+              type="button"
+              onClick={() => {
+                setProgrammeDraft(Array.isArray(campaign.programmeOptions) ? campaign.programmeOptions : PROGRAMMES);
+                setEditingProgrammes(false);
+              }}
+              style={styles.secondaryBtn}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div style={{ ...styles.scheduleBox, justifyContent: "space-between", marginBottom: 20 }}>
+          <div style={styles.donorDept}>
+            {(Array.isArray(campaign.programmeOptions) ? campaign.programmeOptions : PROGRAMMES).join(", ") || "No suggestions; users can enter their own."}
+          </div>
+          <button
+            onClick={() => {
+              setProgrammeDraft(Array.isArray(campaign.programmeOptions) ? campaign.programmeOptions : PROGRAMMES);
+              setEditingProgrammes(true);
+            }}
+            style={styles.secondaryBtn}
+          >
+            Edit options
+          </button>
+        </div>
+      )}
 
       <div style={styles.sectionDivider}>Theme, schedule & venue</div>
       {editingSchedule ? (
