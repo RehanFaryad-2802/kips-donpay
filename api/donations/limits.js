@@ -1,0 +1,62 @@
+import { requireAdmin, supabase } from "../_db.js";
+
+const toResponse = (row) => ({
+  campaignId: row.campaign_id,
+  identityHash: row.identity_hash,
+  donorName: row.donor_name,
+  accountName: row.account_name,
+  acceptedCount: row.accepted_count,
+  cooldownMs: row.cooldown_ms,
+  blockedUntil: row.blocked_until,
+  exempt: row.rate_limit_exempt,
+});
+
+export default async function handler(req, res) {
+  if (req.method !== "GET" && req.method !== "PATCH") {
+    return res.status(405).json({ error: "Method not allowed" });
+  }
+  if (!requireAdmin(req, res)) return;
+
+  if (req.method === "GET") {
+    const { campaignId } = req.query;
+    if (!campaignId) return res.status(400).json({ error: "Event is required" });
+    const { data, error } = await supabase
+      .from("donation_rate_limits")
+      .select("campaign_id,identity_hash,donor_name,account_name,accepted_count,cooldown_ms,blocked_until,rate_limit_exempt")
+      .eq("campaign_id", campaignId)
+      .gte("accepted_count", 3)
+      .order("accepted_count", { ascending: false });
+    if (error) throw error;
+    return res.status(200).json(data.map(toResponse));
+  }
+
+  const { campaignId, identityHash, cooldownHours, exempt } = req.body || {};
+  if (!campaignId || !identityHash) {
+    return res.status(400).json({ error: "Event and donor are required" });
+  }
+
+  let updates;
+  if (exempt === true) {
+    updates = { rate_limit_exempt: true, blocked_until: null, updated_at: new Date().toISOString() };
+  } else if (Number.isFinite(Number(cooldownHours)) && Number(cooldownHours) >= 2 && Number(cooldownHours) <= 720) {
+    const cooldownMs = Math.round(Number(cooldownHours) * 60 * 60 * 1000);
+    updates = {
+      cooldown_ms: cooldownMs,
+      blocked_until: new Date(Date.now() + cooldownMs).toISOString(),
+      rate_limit_exempt: false,
+      updated_at: new Date().toISOString(),
+    };
+  } else {
+    return res.status(400).json({ error: "Timer must be between 2 and 720 hours" });
+  }
+
+  const { data, error } = await supabase
+    .from("donation_rate_limits")
+    .update(updates)
+    .eq("campaign_id", campaignId)
+    .eq("identity_hash", identityHash)
+    .select("campaign_id,identity_hash,donor_name,account_name,accepted_count,cooldown_ms,blocked_until,rate_limit_exempt")
+    .single();
+  if (error) throw error;
+  return res.status(200).json(toResponse(data));
+}

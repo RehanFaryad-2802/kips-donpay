@@ -103,6 +103,7 @@ const BRAND_ACCENT = { color: "#E9B949", soft: "rgba(233,185,73,0.16)" };
 
 const MAX_EVENT_IMAGES = 8;
 const DONOR_PROFILE_KEY = "campus-fund-donor-profile";
+const DONATION_COOLDOWN_KEY = "campus-fund-donation-cooldown";
 
 const loadDonorProfile = () => {
   try {
@@ -133,6 +134,43 @@ const markPaidDonation = (campaignId, profile) => {
   } catch (error) {
     // The success state still works when browser storage is unavailable.
   }
+};
+
+const getCooldownIdentity = (profile) =>
+  [profile.name, profile.accountName]
+    .map((value) => (value || "").trim().toLowerCase().replace(/\s+/g, " "))
+    .join("|");
+
+const loadDonationCooldown = (campaignId, profile) => {
+  try {
+    const stored = JSON.parse(localStorage.getItem(DONATION_COOLDOWN_KEY) || "{}");
+    const until = Number(stored[`${campaignId}:${getCooldownIdentity(profile)}`] || 0);
+    return until > Date.now() ? until : null;
+  } catch (error) {
+    return null;
+  }
+};
+
+const saveDonationCooldown = (campaignId, profile, until) => {
+  try {
+    const stored = JSON.parse(localStorage.getItem(DONATION_COOLDOWN_KEY) || "{}");
+    const key = `${campaignId}:${getCooldownIdentity(profile)}`;
+    if (until > Date.now()) stored[key] = until;
+    else delete stored[key];
+    localStorage.setItem(DONATION_COOLDOWN_KEY, JSON.stringify(stored));
+  } catch (error) {
+    // The server still enforces the cooldown when browser storage is unavailable.
+  }
+};
+
+const formatRemainingTime = (until, now = Date.now()) => {
+  const totalSeconds = Math.max(0, Math.ceil((until - now) / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return hours > 0
+    ? `${hours}h ${minutes}m ${seconds}s`
+    : `${minutes}m ${seconds}s`;
 };
 
 // A donor's own history of what they've sent, kept on their device only —
@@ -279,15 +317,41 @@ export default function CampusFund() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(donation),
       });
-      if (!res.ok) throw new Error("Failed");
-      const created = await res.json();
+      const body = await res.json();
+      if (res.status === 429) {
+        const error = new Error(body.error || "Contribution limit reached");
+        error.rateLimited = true;
+        error.retryAt = body.retryAt;
+        throw error;
+      }
+      if (!res.ok) throw new Error(body.error || "Failed");
+      const created = body;
       setDonations((prev) => [created, ...prev]);
       flash("Contribution logged");
       return created;
     } catch (e) {
-      flash("Could not log that — check your connection and try again");
+      if (!e.rateLimited) flash("Could not log that — check your connection and try again");
       throw e;
     }
+  };
+
+  const loadDonationLimits = async (campaignId) => {
+    const res = await fetch(`${API}/donations/limits?campaignId=${encodeURIComponent(campaignId)}`, {
+      headers: adminHeaders,
+    });
+    if (!res.ok) throw new Error("Could not load spam protection settings");
+    return res.json();
+  };
+
+  const updateDonationLimit = async (campaignId, identityHash, patch) => {
+    const res = await fetch(`${API}/donations/limits`, {
+      method: "PATCH",
+      headers: adminHeaders,
+      body: JSON.stringify({ campaignId, identityHash, ...patch }),
+    });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || "Could not update timer");
+    return body;
   };
 
   const verifyDonation = async (donationId, status) => {
@@ -406,8 +470,27 @@ export default function CampusFund() {
 
   if (!loaded) {
     return (
-      <div style={styles.loadingWrap}>
-        <div style={styles.loadingText}>Opening the ledger…</div>
+      <div style={styles.page} className="cf-page">
+        <style>{fontFace}</style>
+        <header style={styles.header} className="cf-header" aria-hidden="true">
+          <div className="cf-skeleton cf-skeleton-brand" />
+          <div className="cf-skeleton cf-skeleton-tabs" />
+        </header>
+        <main style={styles.main} className="cf-main" role="status" aria-label="Loading events">
+          <div className="cf-skeleton cf-skeleton-heading" />
+          <div className="cf-skeleton cf-skeleton-copy" />
+          <div style={styles.grid} className="cf-grid">
+            {[0, 1, 2].map((item) => (
+              <div key={item} style={styles.skeletonCard}>
+                <div className="cf-skeleton cf-skeleton-card-image" />
+                <div className="cf-skeleton cf-skeleton-card-title" />
+                <div className="cf-skeleton cf-skeleton-card-copy" />
+                <div className="cf-skeleton cf-skeleton-card-copy short" />
+                <div className="cf-skeleton cf-skeleton-card-button" />
+              </div>
+            ))}
+          </div>
+        </main>
       </div>
     );
   }
@@ -459,7 +542,7 @@ export default function CampusFund() {
                 style={{ ...styles.roleBtn, ...(role === "donor" && !showHistory ? styles.roleBtnActive : {}) }}
               >
                 <Wallet size={15} style={{ marginRight: 6 }} />
-                Give
+                Events
               </button>
               <button
                 onClick={() => { setSelected(null); setShowHistory(true); }}
@@ -554,6 +637,8 @@ export default function CampusFund() {
             onBack={() => setDonationCampaignId(null)}
             onVerify={verifyDonation}
             onDelete={deleteDonation}
+            onLoadRateLimits={loadDonationLimits}
+            onUpdateRateLimit={updateDonationLimit}
           />
         )}
 
@@ -591,8 +676,8 @@ function DonorList({ campaigns, raisedTotal, onOpen, siteSettings }) {
   );
   return (
     <div>
-      <h1 style={styles.h1} className="cf-h1">What's happening on campus</h1>
-      <p style={styles.lead}>Pick an event, scan the QR code, send what you can, then log it below.</p>
+      <h1 style={{ ...styles.h1, textAlign: "center" }} className="cf-h1">What's happening on Kips Collage Skp</h1>
+      <p style={{ ...styles.lead, textAlign: "center" }}>Pick an event, scan the QR code, send what you can, then log it below.</p>
 
       {open.length === 0 && (
         <EmptyState text="No events open right now. Check back once one is posted." />
@@ -829,6 +914,8 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
   const [lightbox, setLightbox] = useState(null);
   const [sent, setSent] = useState(() => hasPaidDonation(campaign.id, savedProfile));
   const [submitting, setSubmitting] = useState(false);
+  const [cooldownUntil, setCooldownUntil] = useState(() => loadDonationCooldown(campaign.id, savedProfile));
+  const [clock, setClock] = useState(Date.now());
 
   useEffect(() => {
     setForm((prev) => ({
@@ -836,6 +923,26 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
       amount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
     }));
   }, [campaign.id, campaign.perPersonAmount]);
+
+  useEffect(() => {
+    setCooldownUntil(loadDonationCooldown(campaign.id, {
+      name: form.name,
+      accountName: form.accountName,
+    }));
+  }, [campaign.id, form.name, form.accountName]);
+
+  useEffect(() => {
+    if (!cooldownUntil) return undefined;
+    const timer = setInterval(() => {
+      const currentTime = Date.now();
+      setClock(currentTime);
+      if (cooldownUntil <= currentTime) {
+        saveDonationCooldown(campaign.id, { name: form.name, accountName: form.accountName }, 0);
+        setCooldownUntil(null);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [campaign.id, cooldownUntil, form.name, form.accountName]);
 
   useEffect(() => {
     try {
@@ -909,6 +1016,11 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         screenshot,
         paidVia: payVia,
       });
+      const blockedUntil = created.rateLimit && created.rateLimit.blockedUntil
+        ? new Date(created.rateLimit.blockedUntil).getTime()
+        : 0;
+      saveDonationCooldown(campaign.id, form, blockedUntil);
+      setCooldownUntil(blockedUntil || null);
       markPaidDonation(campaign.id, form);
       addToMyHistory({
         id: created.id,
@@ -927,12 +1039,18 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
       setScreenshot(null);
       setSent(true);
     } catch (e) {
-      // onSubmit already showed a toast — keep the form filled in so nothing's lost.
+      if (e.rateLimited && e.retryAt) {
+        const blockedUntil = new Date(e.retryAt).getTime();
+        saveDonationCooldown(campaign.id, form, blockedUntil);
+        setCooldownUntil(blockedUntil);
+        setError("This event has reached its contribution limit for your name and payment account.");
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
+  const coolingDown = cooldownUntil !== null && cooldownUntil > clock;
   return (
     <div style={styles.narrow}>
       <ThemeIntroEffect theme={theme} title={campaign.title} campaignId={campaign.id} />
@@ -949,6 +1067,19 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         )}
         <h1 style={styles.heroTitle} className="cf-h1">{campaign.title}</h1>
       </div>
+      {campaign.images && campaign.images.length > 0 && (
+        <div style={styles.gallery} className="cf-gallery">
+          {campaign.images.map((img) => (
+            <img
+              key={img.id}
+              src={img.dataUrl}
+              alt=""
+              style={styles.galleryThumb}
+              onClick={() => setLightbox(img.dataUrl)}
+            />
+          ))}
+        </div>
+      )}
       {(schedule || campaign.venue || campaign.venueUrl) && (
         <div style={{ ...styles.detailSchedule, color: theme.color }}>
           <div>
@@ -964,20 +1095,6 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         </div>
       )}
       <p style={styles.lead}>{campaign.description}</p>
-
-      {campaign.images && campaign.images.length > 0 && (
-        <div style={styles.gallery} className="cf-gallery">
-          {campaign.images.map((img) => (
-            <img
-              key={img.id}
-              src={img.dataUrl}
-              alt=""
-              style={styles.galleryThumb}
-              onClick={() => setLightbox(img.dataUrl)}
-            />
-          ))}
-        </div>
-      )}
 
       {lightbox && (
         <div style={styles.lightboxOverlay} onClick={() => setLightbox(null)}>
@@ -1031,17 +1148,27 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         </div>
       )}
 
+      {!campaign.closed && !sent && coolingDown && (
+        <div style={styles.cooldownNotice} role="status">
+          You can log your next contribution in <strong>{formatRemainingTime(cooldownUntil, clock)}</strong>.
+        </div>
+      )}
+
       {campaign.closed ? (
         <div style={styles.closedNotice}>This event is closed and no longer accepting contributions.</div>
       ) : sent ? (
         <div style={styles.closedNotice}>
           Thanks — your contribution has been logged.
-          <button
-            onClick={() => setSent(false)}
-            style={{ ...styles.secondaryBtn, marginTop: 10 }}
-          >
-            Donate more
-          </button>
+          {coolingDown ? (
+            <div style={{ marginTop: 8 }}>You can log your next contribution in <strong>{formatRemainingTime(cooldownUntil, clock)}</strong>.</div>
+          ) : (
+            <button
+              onClick={() => setSent(false)}
+              style={{ ...styles.secondaryBtn, marginTop: 10 }}
+            >
+              Donate more
+            </button>
+          )}
         </div>
       ) : (
         <form onSubmit={submit} style={styles.form}>
@@ -1084,8 +1211,8 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
             {screenshotError && <div style={styles.error}>{screenshotError}</div>}
           </Field>
           {error && <div style={styles.error}>{error}</div>}
-          <button type="submit" style={styles.primaryBtn} disabled={submitting}>
-            {submitting ? "Sending…" : "Log my contribution"}
+          <button type="submit" style={styles.primaryBtn} disabled={submitting || coolingDown}>
+            {submitting ? "Sending…" : coolingDown ? "Please wait" : "Log my contribution"}
           </button>
         </form>
       )}
@@ -1821,9 +1948,58 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
   );
 }
 
-function AdminDonations({ campaign, donations, onBack, onVerify, onDelete }) {
+function AdminDonations({
+  campaign, donations, onBack, onVerify, onDelete, onLoadRateLimits, onUpdateRateLimit,
+}) {
   const [search, setSearch] = useState("");
   const [lightbox, setLightbox] = useState(null);
+  const [rateLimits, setRateLimits] = useState([]);
+  const [rateLimitsLoading, setRateLimitsLoading] = useState(true);
+  const [rateLimitsError, setRateLimitsError] = useState("");
+  const [cooldownDrafts, setCooldownDrafts] = useState({});
+  const [savingLimit, setSavingLimit] = useState(null);
+  const [now, setNow] = useState(Date.now());
+
+  useEffect(() => {
+    if (!campaign) return undefined;
+    let active = true;
+    setRateLimitsLoading(true);
+    setRateLimitsError("");
+    onLoadRateLimits(campaign.id)
+      .then((items) => {
+        if (active) setRateLimits(items);
+      })
+      .catch(() => {
+        if (active) setRateLimitsError("Could not load spam protection settings. Check the database migration and retry.");
+      })
+      .finally(() => {
+        if (active) setRateLimitsLoading(false);
+      });
+    return () => { active = false; };
+  }, [campaign && campaign.id]);
+
+  useEffect(() => {
+    if (!rateLimits.some((limit) => !limit.exempt && limit.blockedUntil && Date.parse(limit.blockedUntil) > now)) {
+      return undefined;
+    }
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [rateLimits, now]);
+
+  const updateLimit = async (limit, patch) => {
+    setSavingLimit(limit.identityHash);
+    setRateLimitsError("");
+    try {
+      const updated = await onUpdateRateLimit(campaign.id, limit.identityHash, patch);
+      setRateLimits((items) => items.map((item) => item.identityHash === updated.identityHash ? updated : item));
+      setCooldownDrafts((drafts) => ({ ...drafts, [updated.identityHash]: Math.ceil(updated.cooldownMs / (60 * 60 * 1000)) }));
+    } catch (error) {
+      setRateLimitsError(error.message || "Could not update this timer.");
+    } finally {
+      setSavingLimit(null);
+    }
+  };
+
   const query = search.trim().toLowerCase();
   const filteredDonations = query
     ? donations.filter((donation) => {
@@ -1878,6 +2054,76 @@ function AdminDonations({ campaign, donations, onBack, onVerify, onDelete }) {
           );
         })}
       </div>
+      <section style={styles.rateLimitPanel}>
+        <h2 style={styles.rateLimitHeading}>Spam protection</h2>
+        <p style={styles.rateLimitHelp}>
+          Donors are identified by their entered name and payment-account name. After 3 accepted contributions, they can submit once every 2 hours.
+        </p>
+        {rateLimitsLoading ? (
+          <div style={styles.hint}>Loading donor timers…</div>
+        ) : rateLimits.length === 0 ? (
+          <div style={styles.hint}>No donor has reached the contribution limit for this event.</div>
+        ) : (
+          <ul style={styles.rateLimitList}>
+            {rateLimits.map((limit) => {
+              const blocked = !limit.exempt && limit.blockedUntil && Date.parse(limit.blockedUntil) > now;
+              const draft = cooldownDrafts[limit.identityHash] ?? Math.max(2, Math.ceil(limit.cooldownMs / (60 * 60 * 1000)));
+              return (
+                <li key={limit.identityHash} style={styles.rateLimitRow} className="cf-rate-limit-row">
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={styles.donorName}>{limit.donorName}</div>
+                    <div style={styles.donorDept}>Payment account: {limit.accountName} · {limit.acceptedCount} accepted</div>
+                    <div style={styles.rateLimitState}>
+                      {limit.exempt
+                        ? "Timer removed"
+                        : blocked
+                          ? `Waiting until ${new Date(limit.blockedUntil).toLocaleString()}`
+                          : "Ready for the next submission"}
+                    </div>
+                  </div>
+                  <div style={styles.rateLimitControls}>
+                    <label style={styles.rateLimitInputLabel}>
+                      Hours
+                      <input
+                        type="number"
+                        min="2"
+                        max="720"
+                        step="1"
+                        value={draft}
+                        onChange={(event) => setCooldownDrafts((drafts) => ({
+                          ...drafts,
+                          [limit.identityHash]: event.target.value,
+                        }))}
+                        style={styles.rateLimitInput}
+                        aria-label={`Cooldown hours for ${limit.donorName}`}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={savingLimit === limit.identityHash}
+                      onClick={() => updateLimit(limit, { cooldownHours: Number(draft) })}
+                      style={styles.secondaryBtn}
+                    >
+                      {savingLimit === limit.identityHash ? "Saving…" : limit.exempt ? "Restore timer" : "Set timer"}
+                    </button>
+                    {!limit.exempt && (
+                      <button
+                        type="button"
+                        disabled={savingLimit === limit.identityHash}
+                        onClick={() => updateLimit(limit, { exempt: true })}
+                        style={{ ...styles.secondaryBtn, borderColor: "#E08A8A", color: "#E08A8A" }}
+                      >
+                        Remove timer
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {rateLimitsError && <div style={styles.error}>{rateLimitsError}</div>}
+      </section>
       <input
         style={{ ...styles.input, marginBottom: 16 }}
         value={search}
@@ -1922,30 +2168,17 @@ function AdminDonations({ campaign, donations, onBack, onVerify, onDelete }) {
                   {checkAccount && (
                     <div style={styles.hint}>Check against: {donation.paidVia} {checkAccount.number} ({checkAccount.title})</div>
                   )}
-                  <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
-                    {donation.status !== "verified" && (
-                      <button type="button" onClick={() => onVerify(donation.id, "verified")} style={{ ...styles.secondaryBtn, borderColor: STATUS_META.verified.color, color: STATUS_META.verified.color }}>
-                        Verify
-                      </button>
-                    )}
-                    {donation.status !== "failed" && (
-                      <button type="button" onClick={() => onVerify(donation.id, "failed")} style={{ ...styles.secondaryBtn, borderColor: STATUS_META.failed.color, color: STATUS_META.failed.color }}>
-                        Mark failed
-                      </button>
-                    )}
-                    {donation.status !== "unclear" && (
-                      <button type="button" onClick={() => onVerify(donation.id, "unclear")} style={{ ...styles.secondaryBtn, borderColor: STATUS_META.unclear.color, color: STATUS_META.unclear.color }}>
-                        Mark unclear
-                      </button>
-                    )}
-                    {donation.status !== "wrong_amount" && (
-                      <button type="button" onClick={() => onVerify(donation.id, "wrong_amount")} style={{ ...styles.secondaryBtn, borderColor: STATUS_META.wrong_amount.color, color: STATUS_META.wrong_amount.color }}>
-                        Wrong amount
-                      </button>
-                    )}
-                    {donation.status && donation.status !== "unverified" && (
-                      <button type="button" onClick={() => onVerify(donation.id, "unverified")} style={styles.secondaryBtn}>Reset</button>
-                    )}
+                  <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap", alignItems: "center" }}>
+                    <select
+                      value={STATUS_META[donation.status] ? donation.status : "unverified"}
+                      onChange={(event) => onVerify(donation.id, event.target.value)}
+                      aria-label={`Set status for ${donation.donorName}`}
+                      style={styles.statusSelect}
+                    >
+                      {Object.entries(STATUS_META).map(([value, metadata]) => (
+                        <option key={value} value={value}>{metadata.label}</option>
+                      ))}
+                    </select>
                     <button
                       type="button"
                       onClick={() => {
@@ -2058,6 +2291,24 @@ const fontFace = `
     background-size: 3px 3px;
   }
   .cf-main { position: relative; z-index: 1; }
+  .cf-skeleton {
+    position: relative; overflow: hidden; background: rgba(255,255,255,0.07); border-radius: 8px;
+  }
+  .cf-skeleton::after {
+    position: absolute; inset: 0; content: ""; transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, rgba(255,255,255,0.09), transparent);
+    animation: cf-skeleton-shimmer 1.4s ease-in-out infinite;
+  }
+  @keyframes cf-skeleton-shimmer { to { transform: translateX(100%); } }
+  .cf-skeleton-brand { width: 190px; height: 38px; }
+  .cf-skeleton-tabs { width: 150px; height: 36px; }
+  .cf-skeleton-heading { width: min(460px, 85%); height: 30px; margin-bottom: 14px; }
+  .cf-skeleton-copy { width: min(560px, 95%); height: 16px; margin-bottom: 24px; }
+  .cf-skeleton-card-image { height: 130px; border-radius: 0; }
+  .cf-skeleton-card-title { width: 70%; height: 20px; margin: 16px 18px 10px; }
+  .cf-skeleton-card-copy { width: calc(100% - 36px); height: 13px; margin: 8px 18px; }
+  .cf-skeleton-card-copy.short { width: 48%; }
+  .cf-skeleton-card-button { width: 90px; height: 32px; margin: 16px 18px 18px; }
   .cf-header { flex-wrap: wrap; gap: 12px; position: relative; z-index: 1; }
   .cf-form-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .cf-pay-box { display: flex; gap: 20px; align-items: center; }
@@ -2140,6 +2391,7 @@ const fontFace = `
   @media (prefers-reduced-motion: reduce) {
     .cf-theme-intro, .cf-intro-motif { animation: none; }
     .cf-theme-intro { opacity: 0; visibility: hidden; }
+    .cf-skeleton::after { animation: none; }
   }
 
   @media (max-width: 680px) {
@@ -2160,6 +2412,10 @@ const fontFace = `
     .cf-admin-header-row { flex-direction: column !important; align-items: stretch !important; gap: 10px; }
     .cf-admin-header-row > div { display: flex; }
     .cf-role-switch button { padding: 7px 10px !important; font-size: 12.5px !important; }
+    .cf-skeleton-brand { width: 150px; }
+    .cf-skeleton-tabs { width: 120px; }
+    .cf-rate-limit-row { align-items: flex-start !important; flex-direction: column !important; }
+    .cf-rate-limit-controls { justify-content: flex-start !important; }
     .cf-toast { left: 16px !important; right: 16px !important; transform: none !important; width: auto; text-align: center; }
     .cf-gallery img, .cf-gallery label { width: 96px !important; height: 72px !important; }
   }
@@ -2175,6 +2431,7 @@ const styles = {
   },
   loadingWrap: { display: "flex", alignItems: "center", justifyContent: "center", height: 240, background: "var(--page-bg, #18202A)", color: "var(--muted, #B5C0BD)", fontFamily: "Georgia, serif" },
   loadingText: { fontSize: 14 },
+  skeletonCard: { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 16, overflow: "hidden", paddingBottom: 8 },
   header: {
     display: "flex", justifyContent: "space-between", alignItems: "center",
     padding: "20px 28px", borderBottom: "1px solid var(--border)",
@@ -2301,6 +2558,7 @@ const styles = {
   field: { display: "flex", flexDirection: "column", gap: 6 },
   fieldLabel: { fontSize: 12, color: "var(--muted)", fontFamily: "'Inter', system-ui, sans-serif" },
   optionalLabel: { color: "var(--accent)", fontWeight: 700, marginLeft: 4 },
+  cooldownNotice: { background: "var(--accent-soft)", border: "1px solid var(--accent)", borderRadius: 10, padding: 12, marginBottom: 16, color: "var(--text)", fontSize: 13, lineHeight: 1.5 },
   input: {
     background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px",
     color: "#EDE6D6", fontSize: 14, fontFamily: "'Inter', system-ui, sans-serif", outline: "none",
@@ -2352,8 +2610,26 @@ const styles = {
     display: "flex", justifyContent: "space-between", alignItems: "center",
     borderBottom: "1px solid var(--border)", paddingBottom: 12, fontFamily: "'Inter', system-ui, sans-serif",
   },
+  statusSelect: {
+    background: "var(--surface)", color: "var(--text)", border: "1px solid var(--border)",
+    borderRadius: 9, padding: "8px 30px 8px 10px", fontSize: 13, fontFamily: "'Inter', system-ui, sans-serif",
+    minWidth: 150, maxWidth: "100%",
+  },
   donationSummaryGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 10, marginBottom: 20 },
   donationSummaryCard: { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10, padding: 12 },
+  rateLimitPanel: { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 12, padding: 16, marginBottom: 18 },
+  rateLimitHeading: { fontSize: 16, margin: "0 0 6px", fontFamily: "'Manrope', system-ui, sans-serif" },
+  rateLimitHelp: { fontSize: 12, color: "var(--muted)", lineHeight: 1.5, margin: "0 0 12px" },
+  rateLimitList: { listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 12 },
+  rateLimitRow: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, borderTop: "1px solid var(--border)", paddingTop: 12 },
+  rateLimitState: { fontSize: 11.5, color: "var(--accent)", marginTop: 4 },
+  rateLimitControls: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" },
+  rateLimitInputLabel: { display: "flex", alignItems: "center", gap: 6, color: "var(--muted)", fontSize: 11.5 },
+  rateLimitInput: {
+    background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8,
+    color: "#EDE6D6", fontSize: 14, fontFamily: "'Inter', system-ui, sans-serif",
+    outline: "none", width: 68, padding: "8px 6px",
+  },
   empty: {
     color: "#5C6675", fontSize: 13.5, fontFamily: "'Inter', system-ui, sans-serif", padding: "24px 0", textAlign: "center",
   },
