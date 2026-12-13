@@ -18,6 +18,9 @@ const DEFAULT_SITE_SETTINGS = {
   defaultGoal: 0,
   defaultPerPersonAmount: 0,
   defaultOriginalPerPersonAmount: 0,
+  cashEnabled: false,
+  cashRecipientNames: [],
+  allowCustomCashRecipient: false,
 };
 const normalizeSiteSettings = (settings = {}) => ({
   ...DEFAULT_SITE_SETTINGS,
@@ -26,6 +29,9 @@ const normalizeSiteSettings = (settings = {}) => ({
   defaultProgrammeOptions: Array.isArray(settings.defaultProgrammeOptions)
     ? settings.defaultProgrammeOptions
     : DEFAULT_SITE_SETTINGS.defaultProgrammeOptions,
+  cashRecipientNames: Array.isArray(settings.cashRecipientNames)
+    ? settings.cashRecipientNames
+    : DEFAULT_SITE_SETTINGS.cashRecipientNames,
 });
 
 const STATUS_META = {
@@ -661,6 +667,7 @@ export default function CampusFund() {
         {role === "donor" && !showHistory && activeCampaign && (
           <DonorDetail
             campaign={activeCampaign}
+            siteSettings={siteSettings}
             onBack={() => setSelected(null)}
             onSubmit={addDonation}
           />
@@ -965,7 +972,7 @@ function ThemeIntroEffect({ theme, title, campaignId }) {
   );
 }
 
-function DonorDetail({ campaign, onBack, onSubmit }) {
+function DonorDetail({ campaign, siteSettings, onBack, onSubmit }) {
   const savedProfile = loadDonorProfile();
   const [deviceId] = useState(getDonorDeviceId);
   const [form, setForm] = useState({
@@ -974,6 +981,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
     programme: savedProfile.programme || "",
     semester: savedProfile.semester ? String(savedProfile.semester) : "",
     amount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
+    cashRecipient: "",
     ref: "",
   });
   const [error, setError] = useState("");
@@ -1066,7 +1074,10 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
   const heroImage = bannerImage ? bannerImage.dataUrl : "";
   const accounts = campaign.accounts || {};
   const accountTypes = Object.keys(accounts);
-  const [payVia, setPayVia] = useState(accountTypes[0] || "");
+  const cashEnabled = siteSettings.cashEnabled;
+  const paymentOptions = cashEnabled ? [...accountTypes, "Cash"] : accountTypes;
+  const [payVia, setPayVia] = useState(accountTypes[0] || (cashEnabled ? "Cash" : ""));
+  const [customCashRecipient, setCustomCashRecipient] = useState(false);
   const activeAccount = accounts[payVia];
   const [copied, setCopied] = useState(false);
   const [screenshot, setScreenshot] = useState(null);
@@ -1107,7 +1118,16 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
       setError("Amount should be more than zero.");
       return;
     }
-    if (!screenshot) {
+    if (payVia === "Cash") {
+      const recipient = form.cashRecipient.trim();
+      const isApprovedRecipient = siteSettings.cashRecipientNames.some(
+        (name) => name.toLowerCase() === recipient.toLowerCase()
+      );
+      if (!cashEnabled || !recipient || (!isApprovedRecipient && !siteSettings.allowCustomCashRecipient)) {
+        setError("Choose an approved cash recipient or enter a custom name if allowed.");
+        return;
+      }
+    } else if (!screenshot) {
       setError("Attach a screenshot of your payment so it can be verified.");
       return;
     }
@@ -1123,8 +1143,9 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         semester: Number(form.semester),
         amount: Number(form.amount),
         ref: form.ref.trim(),
-        screenshot,
+        screenshot: payVia === "Cash" ? null : screenshot,
         paidVia: payVia,
+        cashRecipient: payVia === "Cash" ? form.cashRecipient.trim() : "",
       });
       const blockedUntil = created.rateLimit && created.rateLimit.blockedUntil
         ? new Date(created.rateLimit.blockedUntil).getTime()
@@ -1140,6 +1161,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         semester: Number(form.semester),
         date: Date.now(),
         paidVia: payVia,
+        cashRecipient: payVia === "Cash" ? form.cashRecipient.trim() : "",
         status: created.status || "unverified",
       });
       setForm((prev) => ({
@@ -1230,13 +1252,13 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         </div>
       )}
 
-      {accountTypes.length === 0 ? (
+      {paymentOptions.length === 0 ? (
         <div style={styles.closedNotice}>No payment account has been set up for this event yet.</div>
       ) : (
         <div style={styles.payBox} className="cf-pay-box">
-          {accountTypes.length > 1 && (
+          {paymentOptions.length > 1 && (
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
-              {accountTypes.map((type) => (
+              {paymentOptions.map((type) => (
                 <button
                   key={type}
                   type="button"
@@ -1251,28 +1273,39 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
               ))}
             </div>
           )}
-          <img
-            src={activeAccount.qrImage || qrUrl(`${payVia} ${activeAccount.number} ${activeAccount.title}`)}
-            alt="Payment QR code"
-            style={styles.qrImg}
-            className="cf-qr"
-          />
-          <div style={styles.payDetails}>
-            <div style={styles.payRow}><span style={styles.payLabel}>Send via</span><span>{payVia}</span></div>
-            <div style={styles.payRow}>
-              <span style={styles.payLabel}>Account no.</span>
-              <span style={styles.mono}>
-                {activeAccount.number}{" "}
-                <button type="button" onClick={copyAccountNumber} style={styles.copyBtn}>{copied ? "Copied" : "Copy"}</button>
-              </span>
+          {payVia === "Cash" ? (
+            <div style={{ ...styles.payDetails, width: "100%" }}>
+              <div style={styles.payRow}><span style={styles.payLabel}>Payment method</span><span>Cash</span></div>
+              <div style={styles.hint}>Hand the contribution directly to the selected recipient. No payment screenshot is needed for cash.</div>
             </div>
-            <div style={styles.payRow}><span style={styles.payLabel}>Account title</span><span>{activeAccount.title}</span></div>
-            <div style={styles.hint}>
-              {activeAccount.qrImage
-                ? "Scan this from your own payment app's \"Scan QR\" option — it fills in the recipient for you. On your own phone, it's usually faster to tap Copy and paste the number into your app's send-money screen."
-                : "Tap Copy and paste the number into your payment app's send-money screen. Ask the organiser to add a Scan & Pay QR for a faster option."}
-            </div>
-          </div>
+          ) : activeAccount ? (
+            <>
+              <img
+                src={activeAccount.qrImage || qrUrl(`${payVia} ${activeAccount.number} ${activeAccount.title}`)}
+                alt="Payment QR code"
+                style={styles.qrImg}
+                className="cf-qr"
+              />
+              <div style={styles.payDetails}>
+                <div style={styles.payRow}><span style={styles.payLabel}>Send via</span><span>{payVia}</span></div>
+                <div style={styles.payRow}>
+                  <span style={styles.payLabel}>Account no.</span>
+                  <span style={styles.mono}>
+                    {activeAccount.number}{" "}
+                    <button type="button" onClick={copyAccountNumber} style={styles.copyBtn}>{copied ? "Copied" : "Copy"}</button>
+                  </span>
+                </div>
+                <div style={styles.payRow}><span style={styles.payLabel}>Account title</span><span>{activeAccount.title}</span></div>
+                <div style={styles.hint}>
+                  {activeAccount.qrImage
+                    ? "Scan this from your own payment app's \"Scan QR\" option — it fills in the recipient for you. On your own phone, it's usually faster to tap Copy and paste the number into your app's send-money screen."
+                    : "Tap Copy and paste the number into your payment app's send-money screen. Ask the organiser to add a Scan & Pay QR for a faster option."}
+                </div>
+              </div>
+            </>
+          ) : (
+            <div style={styles.payDetails}>No payment account has been set up for this event yet.</div>
+          )}
         </div>
       )}
 
@@ -1308,7 +1341,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         <form onSubmit={submit} style={styles.form}>
           <div style={styles.formRow2} className="cf-form-row2">
             <Field label="Your name">
-              <input style={styles.input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Ayesha Khan" />
+              <input style={styles.input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Arslan Faryad" />
             </Field>
             <Field label="Amount sent">
               <input style={styles.input} type="number" min="1" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder={campaign.perPersonAmount ? String(campaign.perPersonAmount) : "e.g. 500"} />
@@ -1376,34 +1409,70 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
             </div>
           </div>
           <Field label="Name on your payment account">
-            <input style={styles.input} value={form.accountName} onChange={(e) => setForm({ ...form, accountName: e.target.value })} placeholder="e.g. Ayesha Khan" />
+            <input style={styles.input} value={form.accountName} onChange={(e) => setForm({ ...form, accountName: e.target.value })} placeholder="e.g. Arslan Faryad" />
           </Field>
+          {payVia === "Cash" && (
+            <Field label="Handed cash to">
+              <select
+                style={styles.input}
+                value={customCashRecipient ? "custom" : form.cashRecipient}
+                onChange={(event) => {
+                  if (event.target.value === "custom") {
+                    setCustomCashRecipient(true);
+                    setForm((current) => ({ ...current, cashRecipient: "" }));
+                  } else {
+                    setCustomCashRecipient(false);
+                    setForm((current) => ({ ...current, cashRecipient: event.target.value }));
+                  }
+                }}
+                required={!customCashRecipient}
+              >
+                <option value="">Select a recipient</option>
+                {siteSettings.cashRecipientNames.map((name) => <option key={name} value={name}>{name}</option>)}
+                {siteSettings.allowCustomCashRecipient && <option value="custom">Enter a custom name…</option>}
+              </select>
+              {customCashRecipient && siteSettings.allowCustomCashRecipient && (
+                <input
+                  style={styles.input}
+                  value={form.cashRecipient}
+                  maxLength={100}
+                  onChange={(event) => setForm((current) => ({ ...current, cashRecipient: event.target.value }))}
+                  placeholder="Enter the recipient's name"
+                  required
+                />
+              )}
+            </Field>
+          )}
           <Field label={<>Transaction ID <span style={styles.optionalLabel}>(optional)</span></>}>
             <input style={styles.input} value={form.ref} onChange={(e) => setForm({ ...form, ref: e.target.value })} placeholder="e.g. TXN00123456" />
           </Field>
-          <Field label="Screenshot of your payment (required)">
-            {screenshot ? (
-              <div style={styles.galleryThumbWrap}>
-                <img src={screenshot} alt="" style={styles.galleryThumb} />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (window.confirm("Remove the attached payment screenshot?")) setScreenshot(null);
-                  }}
-                  aria-label="Remove payment screenshot"
-                  style={styles.removeImgBtn}
-                >
-                  ×
-                </button>
-              </div>
-            ) : (
-              <label style={styles.uploadTile}>
-                + Add screenshot
-                <input type="file" accept="image/*" onChange={handleScreenshotFile} style={{ display: "none" }} />
-              </label>
-            )}
-            {screenshotError && <div style={styles.error}>{screenshotError}</div>}
-          </Field>
+          {payVia === "Cash" ? (
+            <div style={styles.hint}>Cash contributions use the recipient above instead of a payment screenshot.</div>
+          ) : (
+            <Field label="Screenshot of your payment (required)">
+              {screenshot ? (
+                <div style={styles.galleryThumbWrap}>
+                  <img src={screenshot} alt="" style={styles.galleryThumb} />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm("Remove the attached payment screenshot?")) setScreenshot(null);
+                    }}
+                    aria-label="Remove payment screenshot"
+                    style={styles.removeImgBtn}
+                  >
+                    ×
+                  </button>
+                </div>
+              ) : (
+                <label style={styles.uploadTile}>
+                  + Add screenshot
+                  <input type="file" accept="image/*" onChange={handleScreenshotFile} style={{ display: "none" }} />
+                </label>
+              )}
+              {screenshotError && <div style={styles.error}>{screenshotError}</div>}
+            </Field>
+          )}
           {error && <div style={styles.error}>{error}</div>}
           <button type="submit" style={styles.primaryBtn} disabled={submitting || coolingDown || cooldownChecking}>
             {submitting ? "Sending…" : cooldownChecking ? "Checking timer…" : coolingDown ? "Please wait" : "Log my contribution"}
@@ -1549,8 +1618,124 @@ function AdminSettings({ siteSettings, siteSettingsLoadError, onBack, onReload, 
           />
           <div style={styles.sectionDivider}>Defaults for new events</div>
           <EventDefaultsEditor siteSettings={siteSettings} onSave={onSave} />
+          <div style={styles.sectionDivider}>Cash donations</div>
+          <CashSettingsEditor siteSettings={siteSettings} onSave={onSave} />
         </>
       )}
+    </div>
+  );
+}
+
+function CashSettingsEditor({ siteSettings, onSave }) {
+  const [enabled, setEnabled] = useState(siteSettings.cashEnabled);
+  const [allowCustom, setAllowCustom] = useState(siteSettings.allowCustomCashRecipient);
+  const [names, setNames] = useState(siteSettings.cashRecipientNames);
+  const [newName, setNewName] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setEnabled(siteSettings.cashEnabled);
+    setAllowCustom(siteSettings.allowCustomCashRecipient);
+    setNames(siteSettings.cashRecipientNames);
+  }, [siteSettings]);
+
+  const addName = () => {
+    const name = newName.trim();
+    if (!name) {
+      setError("Enter a name to add.");
+      return;
+    }
+    if (names.some((existing) => existing.toLowerCase() === name.toLowerCase())) {
+      setError("That name is already in the list.");
+      return;
+    }
+    setNames((current) => [...current, name]);
+    setNewName("");
+    setError("");
+  };
+
+  const save = async () => {
+    if (enabled && names.length === 0) {
+      setError("Add at least one approved recipient before enabling cash donations.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await onSave({
+        cashEnabled: enabled,
+        allowCustomCashRecipient: allowCustom,
+        cashRecipientNames: names,
+      });
+    } catch (saveError) {
+      setError("Could not save cash donation settings. Check the connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={{ ...styles.form, ...styles.scheduleBox, flexDirection: "column", alignItems: "stretch" }}>
+      <label style={styles.settingCheckbox}>
+        <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+        Enable cash donations for users
+      </label>
+      <label style={styles.settingCheckbox}>
+        <input
+          type="checkbox"
+          checked={allowCustom}
+          disabled={!enabled}
+          onChange={(event) => setAllowCustom(event.target.checked)}
+        />
+        Allow users to enter a custom recipient name
+      </label>
+      <Field label="Approved cash recipients shown to users">
+        <div style={{ display: "flex", gap: 8 }}>
+          <input
+            style={{ ...styles.input, flex: 1, minWidth: 0 }}
+            value={newName}
+            onChange={(event) => setNewName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                addName();
+              }
+            }}
+            placeholder="e.g. Ms. Sana Malik"
+          />
+          <button type="button" onClick={addName} style={styles.secondaryBtn}>Add name</button>
+        </div>
+      </Field>
+      {names.length > 0 ? (
+        <div style={styles.adminSocialLinks}>
+          {names.map((name) => (
+            <div key={name} style={styles.adminSocialLink}>
+              <span>{name}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (window.confirm(`Remove "${name}" from the approved cash recipient list?`)) {
+                    setNames((current) => current.filter((entry) => entry !== name));
+                  }
+                }}
+                style={styles.copyBtn}
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div style={styles.hint}>Add at least one approved recipient before enabling cash donations.</div>
+      )}
+      {error && <div style={styles.error}>{error}</div>}
+      <button type="button" onClick={save} style={styles.primaryBtn} disabled={saving}>
+        {saving ? "Saving…" : "Save cash settings"}
+      </button>
+      <div style={styles.hint}>
+        Cash is recorded instead of a payment screenshot. With custom names disabled, users can only choose from the approved list.
+      </div>
     </div>
   );
 }
@@ -1887,7 +2072,7 @@ function AccountsEditor({ accounts, onChange }) {
                 <input style={styles.input} value={acc.number} onChange={(e) => setAccount(type, { number: e.target.value })} placeholder="e.g. 0300-1234567" />
               </Field>
               <Field label="Account title">
-                <input style={styles.input} value={acc.title} onChange={(e) => setAccount(type, { title: e.target.value })} placeholder="e.g. Ayesha Khan" />
+                <input style={styles.input} value={acc.title} onChange={(e) => setAccount(type, { title: e.target.value })} placeholder="e.g. Arslan Faryad" />
               </Field>
             </div>
             <Field label="Scan & Pay QR (optional, but makes scanning actually work)">
@@ -2744,7 +2929,7 @@ function AdminDonations({
                   </button>
                 ) : (
                   <div style={{ ...styles.donationScreenshot, display: "grid", placeItems: "center", color: "var(--muted)", fontSize: 11 }}>
-                    No screenshot
+                    {donation.paidVia === "Cash" ? "Cash contribution" : "No screenshot"}
                   </div>
                 )}
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -2757,6 +2942,7 @@ function AdminDonations({
                   <div style={styles.donorDept}>
                     {donation.programme}{donation.semester ? ` · Semester ${donation.semester}` : ""}
                     {donation.paidVia ? ` · via ${donation.paidVia}` : ""}
+                    {donation.paidVia === "Cash" && donation.cashRecipient ? ` · Handed cash to: ${donation.cashRecipient}` : ""}
                     {donation.accountName && donation.accountName !== donation.donorName ? ` · Sent from: ${donation.accountName}` : ""}
                     {donation.ref ? ` · Ref: ${donation.ref}` : ""}
                   </div>
@@ -2850,6 +3036,7 @@ function MyHistory({ onBack }) {
                     {new Date(h.date).toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" })}
                     {h.semester ? ` · Semester ${h.semester}` : ""}
                     {h.paidVia ? ` · via ${h.paidVia}` : ""}
+                    {h.cashRecipient ? ` · Handed cash to: ${h.cashRecipient}` : ""}
                   </div>
                 </div>
                 <div style={styles.donorAmount}>{currency(h.amount)}</div>
@@ -3154,6 +3341,7 @@ const styles = {
   formRow2: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 },
   field: { display: "flex", flexDirection: "column", gap: 6 },
   fieldLabel: { fontSize: 12, color: "var(--muted)", fontFamily: "'Inter', system-ui, sans-serif" },
+  settingCheckbox: { display: "flex", alignItems: "center", gap: 9, color: "var(--text)", fontSize: 13 },
   customSemesterControl: { display: "flex", alignItems: "center", gap: 6 },
   programmeInputWrap: { position: "relative", minWidth: 0 },
   programmeDropdown: {

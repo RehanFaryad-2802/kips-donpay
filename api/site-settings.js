@@ -10,6 +10,9 @@ const DEFAULT_SETTINGS = {
   defaultGoal: 0,
   defaultPerPersonAmount: 0,
   defaultOriginalPerPersonAmount: 0,
+  cashEnabled: false,
+  cashRecipientNames: [],
+  allowCustomCashRecipient: false,
 };
 
 export default async function handler(req, res) {
@@ -40,6 +43,13 @@ export default async function handler(req, res) {
     const defaultOriginalPerPersonAmount = body.defaultOriginalPerPersonAmount === undefined
       ? currentSettings.defaultOriginalPerPersonAmount
       : Number(body.defaultOriginalPerPersonAmount);
+    const cashEnabled = body.cashEnabled === undefined ? currentSettings.cashEnabled : body.cashEnabled;
+    const cashRecipientNames = body.cashRecipientNames === undefined
+      ? currentSettings.cashRecipientNames
+      : body.cashRecipientNames;
+    const allowCustomCashRecipient = body.allowCustomCashRecipient === undefined
+      ? currentSettings.allowCustomCashRecipient
+      : body.allowCustomCashRecipient;
     if (
       !Array.isArray(socialLinks) ||
       socialLinks.some((link) => {
@@ -75,7 +85,13 @@ export default async function handler(req, res) {
       )) ||
       [defaultGoal, defaultPerPersonAmount, defaultOriginalPerPersonAmount].some((amount) => (
         !Number.isFinite(amount) || amount < 0
-      ))
+      )) ||
+      typeof cashEnabled !== "boolean" ||
+      typeof allowCustomCashRecipient !== "boolean" ||
+      !Array.isArray(cashRecipientNames) ||
+      cashRecipientNames.length > 100 ||
+      (cashEnabled && cashRecipientNames.length === 0) ||
+      cashRecipientNames.some((name) => typeof name !== "string" || !name.trim() || name.length > 100)
     ) {
       return res.status(400).json({ error: "Event defaults are invalid" });
     }
@@ -91,6 +107,9 @@ export default async function handler(req, res) {
       defaultGoal,
       defaultPerPersonAmount,
       defaultOriginalPerPersonAmount,
+      cashEnabled,
+      cashRecipientNames: [...new Map(cashRecipientNames.map((name) => [name.trim().toLowerCase(), name.trim()])).values()],
+      allowCustomCashRecipient,
     };
     await writeDB({ ...db, siteSettings: settings });
     return res.status(200).json(settings);

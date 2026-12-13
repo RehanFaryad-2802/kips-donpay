@@ -18,7 +18,10 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "POST") {
-    const { campaignId, donorName, accountName, programme, semester, amount, deviceId } = req.body || {};
+    const {
+      campaignId, donorName, accountName, programme, semester, amount, deviceId,
+      paidVia, cashRecipient, screenshot,
+    } = req.body || {};
     if (
       !campaignId ||
       typeof donorName !== "string" ||
@@ -40,6 +43,25 @@ export default async function handler(req, res) {
     const db = await readDB();
     const campaign = db.campaigns.find((item) => item.id === campaignId);
     if (!campaign) return res.status(404).json({ error: "Event not found" });
+    const isCashDonation = paidVia === "Cash";
+    if (isCashDonation) {
+      const settings = db.siteSettings || {};
+      const approvedNames = Array.isArray(settings.cashRecipientNames) ? settings.cashRecipientNames : [];
+      const recipient = typeof cashRecipient === "string" ? cashRecipient.trim() : "";
+      const isApprovedRecipient = approvedNames.some(
+        (name) => typeof name === "string" && name.toLowerCase() === recipient.toLowerCase()
+      );
+      if (
+        settings.cashEnabled !== true ||
+        !recipient ||
+        recipient.length > 100 ||
+        (!isApprovedRecipient && settings.allowCustomCashRecipient !== true)
+      ) {
+        return res.status(400).json({ error: "Cash donations are unavailable or the recipient is invalid" });
+      }
+    } else if (typeof screenshot !== "string" || !screenshot) {
+      return res.status(400).json({ error: "A payment screenshot is required for digital contributions" });
+    }
     const identityHash = rateLimitIdentityHash(deviceId);
     const limitAfter = Number(campaign.spamLimitAfter) || DEFAULT_SPAM_LIMIT_AFTER;
     const cooldownHours = Number(campaign.spamCooldownHours) || DEFAULT_SPAM_COOLDOWN_HOURS;
@@ -48,6 +70,8 @@ export default async function handler(req, res) {
     const donation = {
       ...donationFields,
       semester: Number(semester),
+      screenshot: isCashDonation ? null : screenshot,
+      cashRecipient: isCashDonation ? cashRecipient.trim() : "",
       rateLimitIdentityHash: identityHash,
       id: genId(),
       status: "unverified",

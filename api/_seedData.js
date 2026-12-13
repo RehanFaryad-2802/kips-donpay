@@ -127,7 +127,7 @@ export function buildSeed(genId) {
   ];
 
   const donations = [
-    { id: genId(), campaignId: c1, donorName: "Ayesha Khan", department: "Computer Science", programme: "BS(CS) 2023", amount: 1000, ref: "TXN00123456", createdAt: Date.now() - 70000000 },
+    { id: genId(), campaignId: c1, donorName: "Arslan Faryad", department: "Computer Science", programme: "BS(CS) 2023", amount: 1000, ref: "TXN00123456", createdAt: Date.now() - 70000000 },
     { id: genId(), campaignId: c1, donorName: "Hamza Tariq", department: "Software Engineering", programme: "BS(SE) 2022", amount: 500, ref: "TXN00123999", createdAt: Date.now() - 60000000 },
     { id: genId(), campaignId: c1, donorName: "Fatima Noor", department: "Computer Science", programme: "BS(CS) 2024", amount: 2000, ref: "", createdAt: Date.now() - 3000000 },
     { id: genId(), campaignId: c2, donorName: "Usman Raza", department: "Electrical Engineering", programme: "BS(EE) 2023", amount: 300, ref: "TXN00111222", createdAt: Date.now() - 90000000 },
