@@ -1,6 +1,6 @@
 import { readDB, writeDB, requireAdmin } from "../_db.js";
 
-const VALID_STATUSES = ["unverified", "verified", "failed"];
+const VALID_STATUSES = ["unverified", "verified", "failed", "unclear", "wrong_amount"];
 
 export default async function handler(req, res) {
   if (req.method !== "PATCH") return res.status(405).json({ error: "Method not allowed" });

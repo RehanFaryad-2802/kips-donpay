@@ -1,8 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
-import {
-  ArrowLeft, AtSign, Briefcase, Camera, Globe, Link2, MapPin, MessageCircle,
-  Music2, Play, Plus, QrCode, Search, Shield, Users, Wallet,
-} from "lucide-react";
+import { ArrowLeft, Globe, Link2, Plus, QrCode, Shield, Wallet } from "lucide-react";
 
 const ACCOUNT_TYPES = ["JazzCash", "Easypaisa", "HBL", "Bank Transfer"];
 const PROGRAMMES = ["IT", "BBA", "Literature", "CS", "Software Engineering", "Electrical Engineering", "MBA", "AI"];
@@ -11,6 +8,8 @@ const STATUS_META = {
   unverified: { label: "Unverified", color: "#D9AF3E", soft: "rgba(217,175,62,0.18)" },
   verified: { label: "Verified", color: "#32B968", soft: "rgba(50,185,104,0.18)" },
   failed: { label: "Failed", color: "#E0645F", soft: "rgba(224,101,95,0.18)" },
+  unclear: { label: "Unclear", color: "#63B3ED", soft: "rgba(99,179,237,0.18)" },
+  wrong_amount: { label: "Wrong amount", color: "#B794F4", soft: "rgba(183,148,244,0.18)" },
 };
 
 const THEMES = [
@@ -81,19 +80,19 @@ const getSocialInfo = (url) => {
   try {
     host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
   } catch (error) {
-    return { label: "Website", Icon: Link2 };
+    return { label: "Website", platform: "website" };
   }
   const isDomain = (domain) => host === domain || host.endsWith(`.${domain}`);
-  if (isDomain("youtube.com") || isDomain("youtu.be")) return { label: "YouTube", Icon: Play };
-  if (isDomain("facebook.com") || isDomain("fb.com")) return { label: "Facebook", Icon: Users };
-  if (isDomain("instagram.com")) return { label: "Instagram", Icon: Camera };
-  if (isDomain("linkedin.com")) return { label: "LinkedIn", Icon: Briefcase };
-  if (isDomain("x.com") || isDomain("twitter.com")) return { label: "X / Twitter", Icon: AtSign };
-  if (isDomain("tiktok.com")) return { label: "TikTok", Icon: Music2 };
-  if (isDomain("whatsapp.com") || isDomain("wa.me")) return { label: "WhatsApp", Icon: MessageCircle };
-  if (isDomain("maps.google.com") || isDomain("goo.gl")) return { label: "Google Maps", Icon: MapPin };
-  if (isDomain("google.com")) return { label: "Google", Icon: Search };
-  return { label: host, Icon: Globe };
+  if (isDomain("youtube.com") || isDomain("youtu.be")) return { label: "YouTube", platform: "youtube" };
+  if (isDomain("facebook.com") || isDomain("fb.com")) return { label: "Facebook", platform: "facebook" };
+  if (isDomain("instagram.com")) return { label: "Instagram", platform: "instagram" };
+  if (isDomain("linkedin.com")) return { label: "LinkedIn", platform: "linkedin" };
+  if (isDomain("x.com") || isDomain("twitter.com")) return { label: "X", platform: "x" };
+  if (isDomain("tiktok.com")) return { label: "TikTok", platform: "tiktok" };
+  if (isDomain("whatsapp.com") || isDomain("wa.me")) return { label: "WhatsApp", platform: "whatsapp" };
+  if (host.includes("maps.google.") || isDomain("goo.gl")) return { label: "Google Maps", platform: "maps" };
+  if (host === "google.com" || host.endsWith(".google.com") || /^google\./.test(host)) return { label: "Google", platform: "google" };
+  return { label: host, platform: "website" };
 };
 
 const BRAND_ACCENT = { color: "#E9B949", soft: "rgba(233,185,73,0.16)" };
@@ -214,7 +213,7 @@ export default function CampusFund() {
   const [selected, setSelected] = useState(null); // campaign id
   const [showHistory, setShowHistory] = useState(false);
   const [showNewCampaign, setShowNewCampaign] = useState(false);
-  const [showAdminDonations, setShowAdminDonations] = useState(false);
+  const [donationCampaignId, setDonationCampaignId] = useState(null);
   const [toast, setToast] = useState(null);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -457,7 +456,7 @@ export default function CampusFund() {
                 if (role === "admin") {
                   setRole("donor");
                   setSelected(null);
-                  setShowAdminDonations(false);
+                  setDonationCampaignId(null);
                 } else {
                   setAdminLoginOpen(true);
                 }
@@ -514,25 +513,26 @@ export default function CampusFund() {
           />
         )}
 
-        {role === "admin" && !showNewCampaign && !showAdminDonations && !activeCampaign && (
+        {role === "admin" && !showNewCampaign && !donationCampaignId && !activeCampaign && (
           <AdminList
             campaigns={campaigns}
+            donations={donations}
             raisedTotal={raisedTotal}
             onNew={() => setShowNewCampaign(true)}
             onOpen={setSelected}
             onSeed={seedDemo}
-            onDonations={() => setShowAdminDonations(true)}
+            onDonations={setDonationCampaignId}
             siteSettings={siteSettings}
             siteSettingsLoadError={siteSettingsLoadError}
             onSaveSiteSettings={updateSiteSettings}
           />
         )}
 
-        {role === "admin" && showAdminDonations && (
+        {role === "admin" && donationCampaignId && (
           <AdminDonations
-            campaigns={campaigns}
-            donations={donations}
-            onBack={() => setShowAdminDonations(false)}
+            campaign={campaigns.find((campaign) => campaign.id === donationCampaignId)}
+            donations={donations.filter((donation) => donation.campaignId === donationCampaignId)}
+            onBack={() => setDonationCampaignId(null)}
             onVerify={verifyDonation}
           />
         )}
@@ -607,12 +607,99 @@ function DonorList({ campaigns, raisedTotal, onOpen, siteSettings }) {
 }
 
 function SocialLink({ url }) {
-  const { label, Icon } = getSocialInfo(url);
+  const { label, platform } = getSocialInfo(url);
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" aria-label={label} title={label} style={styles.socialLink}>
-      <Icon size={17} aria-hidden="true" />
+      <SocialBrandIcon platform={platform} />
       <span>{label}</span>
     </a>
+  );
+}
+
+function SocialBrandIcon({ platform }) {
+  if (platform === "youtube") {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#FF0033" d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31 31 0 0 0 0 12s0 3.7.5 5.8a3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31 31 0 0 0 24 12s0-3.7-.5-5.8Z" />
+        <path fill="#fff" d="m9.6 15.7 6.3-3.7-6.3-3.7z" />
+      </svg>
+    );
+  }
+  if (platform === "facebook") {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill="#1877F2" />
+        <path fill="#fff" d="M13.2 21v-8h2.7l.4-3h-3.1V8.1c0-.9.3-1.5 1.6-1.5h1.7V3.9c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.2V10H7v3h2.8v8z" />
+      </svg>
+    );
+  }
+  if (platform === "instagram") {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="1" y="1" width="22" height="22" rx="6" fill="#D94A83" />
+        <rect x="5" y="5" width="14" height="14" rx="4" fill="none" stroke="#fff" strokeWidth="1.8" />
+        <circle cx="12" cy="12" r="3.3" fill="none" stroke="#fff" strokeWidth="1.8" />
+        <circle cx="17.4" cy="6.8" r="1.1" fill="#fff" />
+      </svg>
+    );
+  }
+  if (platform === "linkedin") {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <rect width="24" height="24" rx="4" fill="#0A66C2" />
+        <path fill="#fff" d="M6 9h3v10H6zm1.5-4a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4M11 9h2.9v1.4h.1A3.2 3.2 0 0 1 16.9 9c3 0 3.6 2 3.6 4.6V19h-3v-4.8c0-1.1 0-2.5-1.6-2.5s-1.9 1.2-1.9 2.4V19h-3z" />
+      </svg>
+    );
+  }
+  if (platform === "x") {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill="#111" />
+        <path fill="#fff" d="M6 5h3.5l3.3 4.4L16.6 5H18l-4.6 5.3L19 19h-3.5l-3.7-5-4.3 5H6l5-5.9zm2.4 1.2 7.7 11.6h.7L9.1 6.2z" />
+      </svg>
+    );
+  }
+  if (platform === "tiktok") {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="12" fill="#111" />
+        <path fill="#25F4EE" d="M14 4h3c.2 1.8 1.2 3 3 3.5v3c-1.2-.1-2.3-.5-3-1v5.3a5 5 0 1 1-5-5h.8v3.1a2 2 0 1 0 1.2 1.9z" />
+        <path fill="#FE2C55" d="M13 5h3c.2 1.8 1.2 3 3 3.5v2.8c-1.2-.1-2.3-.5-3-1v5.3a5 5 0 1 1-5-5h.8v3.1a2 2 0 1 0 1.2 1.9z" />
+        <path fill="#fff" d="M13.5 4h2.6c.2 1.8 1.2 3 3 3.5v2.8c-1.2-.1-2.3-.5-3-1v5.3a5 5 0 1 1-5-5h.8v3.1a2 2 0 1 0 1.2 1.9z" />
+      </svg>
+    );
+  }
+  if (platform === "whatsapp") {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="11" fill="#25D366" />
+        <path d="m6 18 1-3a7 7 0 1 1 2 2zM9.5 9c.4 2 1.5 3.1 3.5 4l1-1 2 1c-.2 1.4-1 2-2 2-3.5-.4-6.5-3.4-6.8-6.8 0-1 .6-1.8 2-2l1 2z" fill="#fff" />
+      </svg>
+    );
+  }
+  if (platform === "google") {
+    return (
+      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+        <path fill="#4285F4" d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.8h5.4a4.6 4.6 0 0 1-2 3v2.5h3.2c1.9-1.8 3-4.3 3-7.3Z" />
+        <path fill="#34A853" d="M12 22c2.7 0 5-.9 6.6-2.5l-3.2-2.5c-.9.6-2 1-3.4 1a6 6 0 0 1-5.6-4H3.1v2.6A10 10 0 0 0 12 22Z" />
+        <path fill="#FBBC05" d="M6.4 14a6 6 0 0 1 0-4V7.4H3.1a10 10 0 0 0 0 9.2z" />
+        <path fill="#EA4335" d="M12 6a5.4 5.4 0 0 1 3.8 1.5l2.8-2.8A9.4 9.4 0 0 0 12 2a10 10 0 0 0-8.9 5.4L6.4 10A6 6 0 0 1 12 6Z" />
+      </svg>
+    );
+  }
+  if (platform === "maps") {
+    return <MapPinSocialIcon />;
+  }
+  const Icon = platform === "website" ? Link2 : Globe;
+  return <Icon size={18} aria-hidden="true" />;
+}
+
+function MapPinSocialIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+      <path fill="#4285F4" d="M12 22s8-7.2 8-13a8 8 0 1 0-16 0c0 5.8 8 13 8 13" />
+      <circle cx="12" cy="9" r="2.7" fill="#fff" />
+    </svg>
   );
 }
 
@@ -986,7 +1073,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
 }
 
 function AdminList({
-  campaigns, raisedTotal, onNew, onOpen, onSeed, onDonations,
+  campaigns, donations, raisedTotal, onNew, onOpen, onSeed, onDonations,
   siteSettings, siteSettingsLoadError, onSaveSiteSettings,
 }) {
   return (
@@ -994,7 +1081,6 @@ function AdminList({
       <div style={styles.adminHeaderRow} className="cf-admin-header-row">
         <h1 style={styles.h1} className="cf-h1">Events</h1>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button onClick={onDonations} style={styles.secondaryBtn}>View donations</button>
           <button onClick={onSeed} style={styles.secondaryBtn}>Load sample data</button>
           <button onClick={onNew} style={styles.primaryBtn}><Plus size={16} style={{ marginRight: 6 }} />New event</button>
         </div>
@@ -1013,25 +1099,30 @@ function AdminList({
           {campaigns.map((c) => {
             const theme = getTheme(c.theme);
             return (
-              <button key={c.id} onClick={() => onOpen(c.id)} style={{ ...styles.adminRow, borderLeft: `3px solid ${theme.color}` }} className="cf-admin-row">
-                <div>
-                  <div style={styles.cardTitle}>{theme.emoji} {c.title}</div>
-                  <div style={styles.cardMeta}>
-                    {Object.keys(c.accounts || {}).length > 0
-                      ? Object.keys(c.accounts).join(", ")
-                      : "No account added"}
+              <div key={c.id} style={styles.adminEventRow} className="cf-admin-event-row">
+                <button onClick={() => onOpen(c.id)} style={{ ...styles.adminRow, flex: 1, borderLeft: `3px solid ${theme.color}` }} className="cf-admin-row">
+                  <div>
+                    <div style={styles.cardTitle}>{theme.emoji} {c.title}</div>
+                    <div style={styles.cardMeta}>
+                      {Object.keys(c.accounts || {}).length > 0
+                        ? Object.keys(c.accounts).join(", ")
+                        : "No account added"}
+                    </div>
                   </div>
-                </div>
-                <div style={styles.adminRowRight} className="cf-admin-row-right">
-                  <div style={styles.donorAmount}>{currency(raisedTotal(c.id))}</div>
-                  {c.closed && <div style={styles.closedTag}>Closed</div>}
-                  {c.hiddenFromUsers && (
-                    <span style={{ ...styles.themeBadge, background: "rgba(224,101,95,0.18)", color: "#E0645F" }}>
-                      Hidden from users
-                    </span>
-                  )}
-                </div>
-              </button>
+                  <div style={styles.adminRowRight} className="cf-admin-row-right">
+                    <div style={styles.donorAmount}>{currency(raisedTotal(c.id))}</div>
+                    {c.closed && <div style={styles.closedTag}>Closed</div>}
+                    {c.hiddenFromUsers && (
+                      <span style={{ ...styles.themeBadge, background: "rgba(224,101,95,0.18)", color: "#E0645F" }}>
+                        Hidden from users
+                      </span>
+                    )}
+                  </div>
+                </button>
+                <button onClick={() => onDonations(c.id)} style={styles.secondaryBtn}>
+                  Donations ({donations.filter((donation) => donation.campaignId === c.id).length})
+                </button>
+              </div>
             );
           })}
         </div>
@@ -1651,44 +1742,76 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
   );
 }
 
-function AdminDonations({ campaigns, donations, onBack, onVerify }) {
+function AdminDonations({ campaign, donations, onBack, onVerify }) {
   const [search, setSearch] = useState("");
   const [lightbox, setLightbox] = useState(null);
-  const campaignById = Object.fromEntries(campaigns.map((campaign) => [campaign.id, campaign]));
   const query = search.trim().toLowerCase();
   const filteredDonations = query
     ? donations.filter((donation) => {
-        const campaign = campaignById[donation.campaignId];
         return [
           donation.donorName,
           donation.accountName,
           donation.programme,
           donation.ref,
           donation.paidVia,
-          campaign && campaign.title,
-        ].some((value) => (value || "").toLowerCase().includes(query));
+        ].some((value) => String(value || "").toLowerCase().includes(query));
       })
     : donations;
+  const statusTotals = donations.reduce((totals, donation) => {
+    const status = STATUS_META[donation.status] ? donation.status : "unverified";
+    totals[status].count += 1;
+    totals[status].amount += Number(donation.amount || 0);
+    totals.total += Number(donation.amount || 0);
+    return totals;
+  }, {
+    total: 0,
+    verified: { count: 0, amount: 0 },
+    unverified: { count: 0, amount: 0 },
+    failed: { count: 0, amount: 0 },
+    unclear: { count: 0, amount: 0 },
+    wrong_amount: { count: 0, amount: 0 },
+  });
+
+  if (!campaign) return <EmptyState text="This event could not be found." />;
 
   return (
     <div>
       <button onClick={onBack} style={styles.backBtn}><ArrowLeft size={16} style={{ marginRight: 6 }} />All events</button>
-      <h1 style={styles.h1} className="cf-h1">Donations</h1>
-      <p style={styles.lead}>Review contributions from all events and verify their payment screenshots.</p>
+      <h1 style={styles.h1} className="cf-h1">Donations · {campaign.title}</h1>
+      <p style={styles.lead}>Review this event's contributions and compare their payment screenshots.</p>
+      <div style={styles.donationSummaryGrid}>
+        <div style={styles.donationSummaryCard}>
+          <div style={styles.donorDept}>Reported total · {donations.length} contributions</div>
+          <div style={styles.donorAmount}>{currency(statusTotals.total)}</div>
+        </div>
+        <div style={styles.donationSummaryCard}>
+          <div style={styles.donorDept}>Event goal</div>
+          <div style={styles.donorAmount}>{currency(campaign.goal)}</div>
+        </div>
+        {["verified", "unverified", "failed", "unclear", "wrong_amount"].map((statusKey) => {
+          const status = STATUS_META[statusKey];
+          const totals = statusTotals[statusKey];
+          return (
+            <div key={statusKey} style={{ ...styles.donationSummaryCard, borderTop: `2px solid ${status.color}` }}>
+              <div style={{ ...styles.donorDept, color: status.color }}>{status.label} · {totals.count}</div>
+              <div style={styles.donorAmount}>{currency(totals.amount)}</div>
+            </div>
+          );
+        })}
+      </div>
       <input
         style={{ ...styles.input, marginBottom: 16 }}
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by donor, programme, event, or transaction ID"
+        placeholder="Search this event by donor, programme, or transaction ID"
       />
       {filteredDonations.length === 0 ? (
         <EmptyState text={donations.length ? "No donations match that search." : "No contributions logged yet."} small />
       ) : (
         <ul style={styles.donorList}>
           {filteredDonations.map((donation) => {
-            const campaign = campaignById[donation.campaignId];
             const status = STATUS_META[donation.status] || STATUS_META.unverified;
-            const checkAccount = campaign && (campaign.accounts || {})[donation.paidVia];
+            const checkAccount = (campaign.accounts || {})[donation.paidVia];
             return (
               <li key={donation.id} style={{ ...styles.adminDonationRow, alignItems: "flex-start", gap: 14 }}>
                 {donation.screenshot ? (
@@ -1712,7 +1835,6 @@ function AdminDonations({ campaigns, donations, onBack, onVerify }) {
                       {status.label}
                     </span>
                   </div>
-                  <div style={styles.donorDept}>{campaign ? campaign.title : "Unknown event"}</div>
                   <div style={styles.donorDept}>
                     {donation.programme}{donation.paidVia ? ` · via ${donation.paidVia}` : ""}
                     {donation.accountName && donation.accountName !== donation.donorName ? ` · Sent from: ${donation.accountName}` : ""}
@@ -1730,6 +1852,16 @@ function AdminDonations({ campaigns, donations, onBack, onVerify }) {
                     {donation.status !== "failed" && (
                       <button type="button" onClick={() => onVerify(donation.id, "failed")} style={{ ...styles.secondaryBtn, borderColor: STATUS_META.failed.color, color: STATUS_META.failed.color }}>
                         Mark failed
+                      </button>
+                    )}
+                    {donation.status !== "unclear" && (
+                      <button type="button" onClick={() => onVerify(donation.id, "unclear")} style={{ ...styles.secondaryBtn, borderColor: STATUS_META.unclear.color, color: STATUS_META.unclear.color }}>
+                        Mark unclear
+                      </button>
+                    )}
+                    {donation.status !== "wrong_amount" && (
+                      <button type="button" onClick={() => onVerify(donation.id, "wrong_amount")} style={{ ...styles.secondaryBtn, borderColor: STATUS_META.wrong_amount.color, color: STATUS_META.wrong_amount.color }}>
+                        Wrong amount
                       </button>
                     )}
                     {donation.status && donation.status !== "unverified" && (
@@ -1841,6 +1973,7 @@ const fontFace = `
   .cf-pay-box { display: flex; gap: 20px; align-items: center; }
   .cf-admin-row { flex-wrap: wrap; gap: 10px; }
   .cf-admin-row-right { flex-wrap: wrap; }
+  .cf-admin-event-row { display: flex; align-items: stretch; gap: 8px; }
   .cf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
 
   /* Each event's card carries its own gradient identity, independent of
@@ -1927,11 +2060,13 @@ const fontFace = `
     .cf-form-row2 { grid-template-columns: 1fr !important; gap: 12px !important; }
     .cf-theme-grid { grid-template-columns: repeat(2, 1fr) !important; }
     .cf-pay-box { flex-direction: column !important; align-items: stretch !important; text-align: center; padding: 16px !important; }
-    .cf-qr { width: 150px !important; height: 150px !important; margin: 0 auto; }
+    .cf-qr { width: 99vw !important; max-width: 99vw; height: auto !important; max-height: 72vh; margin: 0; position: relative; left: 50%; transform: translateX(-50%); }
     .cf-hero-band { min-height: 220px; }
     .cf-grid { grid-template-columns: 1fr !important; }
     .cf-admin-row { flex-direction: column !important; align-items: flex-start !important; }
     .cf-admin-row-right { width: 100%; justify-content: space-between; }
+    .cf-admin-event-row { flex-direction: column; }
+    .cf-admin-event-row > .cf-admin-row { width: 100%; box-sizing: border-box; }
     .cf-admin-header-row { flex-direction: column !important; align-items: stretch !important; gap: 10px; }
     .cf-admin-header-row > div { display: flex; }
     .cf-role-switch button { padding: 7px 10px !important; font-size: 12.5px !important; }
@@ -2097,7 +2232,7 @@ const styles = {
   donorAmount: { fontSize: 15, fontWeight: 600, color: "var(--accent)", fontFamily: "'Manrope', system-ui, sans-serif" },
   donationScreenshot: { display: "block", width: 110, height: 84, objectFit: "contain", borderRadius: 8, background: "#fff", border: "1px solid var(--border)" },
   screenshotButton: { padding: 0, border: "none", background: "transparent", cursor: "zoom-in", flexShrink: 0 },
-  homeFooter: { display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 16, marginTop: 44, padding: "20px 0", borderTop: "1px solid var(--border)", color: "var(--muted)", fontSize: 13 },
+  homeFooter: { display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, marginTop: 44, padding: "20px 0", borderTop: "1px solid var(--border)", color: "var(--muted)", fontSize: 13, textAlign: "center" },
   socialLinks: { display: "flex", flexWrap: "wrap", gap: 10 },
   socialLink: { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--muted)", textDecoration: "none", fontSize: 12.5 },
   adminSocialLinks: { display: "flex", flexWrap: "wrap", gap: 10 },
@@ -2112,6 +2247,7 @@ const styles = {
   },
   adminHeaderRow: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 },
   adminTable: { display: "flex", flexDirection: "column", gap: 10 },
+  adminEventRow: { display: "flex", alignItems: "stretch", gap: 8 },
   adminRow: {
     display: "flex", justifyContent: "space-between", alignItems: "center", background: "var(--surface)",
     border: "1px solid var(--border)", borderRadius: 10, padding: "14px 18px", cursor: "pointer",
@@ -2122,6 +2258,8 @@ const styles = {
     display: "flex", justifyContent: "space-between", alignItems: "center",
     borderBottom: "1px solid var(--border)", paddingBottom: 12, fontFamily: "'Inter', system-ui, sans-serif",
   },
+  donationSummaryGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 10, marginBottom: 20 },
+  donationSummaryCard: { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10, padding: 12 },
   empty: {
     color: "#5C6675", fontSize: 13.5, fontFamily: "'Inter', system-ui, sans-serif", padding: "24px 0", textAlign: "center",
   },
