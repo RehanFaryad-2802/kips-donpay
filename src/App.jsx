@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { QrCode, Plus, ArrowLeft, Shield, Wallet } from "lucide-react";
 
 const ACCOUNT_TYPES = ["JazzCash", "Easypaisa", "HBL", "Bank Transfer"];
+const PROGRAMMES = ["IT", "BBA", "Literature", "CS", "Software Engineering", "Electrical Engineering", "MBA", "AI"];
 
 const STATUS_META = {
   unverified: { label: "Unverified", color: "#D9AF3E", soft: "rgba(217,175,62,0.18)" },
@@ -434,7 +435,7 @@ export default function CampusFund() {
           >
             <h1 style={styles.h1} className="cf-h1">Admin access</h1>
             <Field label="Admin key">
-              <input name="adminKey" type="password" autoFocus style={styles.input} />
+              <input name="adminKey" type="password" autoFocus style={styles.input} placeholder="Enter your admin key" />
             </Field>
             {adminLoginError && <div style={styles.error}>{adminLoginError}</div>}
             <div style={{ display: "flex", gap: 8 }}>
@@ -626,13 +627,20 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
     name: savedProfile.name || "",
     accountName: savedProfile.accountName || "",
     programme: savedProfile.programme || "",
-    amount: "",
+    amount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
     ref: "",
   });
   const [error, setError] = useState("");
   const [lightbox, setLightbox] = useState(null);
   const [sent, setSent] = useState(() => hasPaidDonation(campaign.id, savedProfile));
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    setForm((prev) => ({
+      ...prev,
+      amount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
+    }));
+  }, [campaign.id, campaign.perPersonAmount]);
 
   useEffect(() => {
     try {
@@ -714,7 +722,11 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         paidVia: payVia,
         status: created.status || "unverified",
       });
-      setForm((prev) => ({ ...prev, amount: "", ref: "" }));
+      setForm((prev) => ({
+        ...prev,
+        amount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
+        ref: "",
+      }));
       setScreenshot(null);
       setSent(true);
     } catch (e) {
@@ -733,11 +745,18 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         <span style={styles.heroIcon}>{theme.emoji}</span>
         <h1 style={styles.heroTitle} className="cf-h1">{campaign.title}</h1>
       </div>
-      {(schedule || campaign.venue) && (
+      {(schedule || campaign.venue || campaign.venueUrl) && (
         <div style={{ ...styles.detailSchedule, color: theme.color }}>
-          {schedule}
-          {schedule && campaign.venue ? " · " : ""}
-          {campaign.venue}
+          <div>
+            {schedule}
+            {schedule && campaign.venue ? " · " : ""}
+            {campaign.venue}
+          </div>
+          {campaign.venueUrl && (
+            <a href={campaign.venueUrl} target="_blank" rel="noopener noreferrer" style={styles.link}>
+              Open in Google Maps ↗
+            </a>
+          )}
         </div>
       )}
       <p style={styles.lead}>{campaign.description}</p>
@@ -824,22 +843,27 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         <form onSubmit={submit} style={styles.form}>
           <div style={styles.formRow2} className="cf-form-row2">
             <Field label="Your name">
-              <input style={styles.input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <input style={styles.input} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Ayesha Khan" />
             </Field>
             <Field label="Amount sent">
-              <input style={styles.input} type="number" min="1" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+              <input style={styles.input} type="number" min="1" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder={campaign.perPersonAmount ? String(campaign.perPersonAmount) : "e.g. 500"} />
             </Field>
           </div>
           <div style={styles.formRow2} className="cf-form-row2">
             <Field label="Name on your payment account">
-              <input style={styles.input} value={form.accountName} onChange={(e) => setForm({ ...form, accountName: e.target.value })} />
+              <input style={styles.input} value={form.accountName} onChange={(e) => setForm({ ...form, accountName: e.target.value })} placeholder="e.g. Ayesha Khan" />
             </Field>
             <Field label="Programme">
-              <input style={styles.input} value={form.programme} onChange={(e) => setForm({ ...form, programme: e.target.value })} />
+              <>
+                <input style={styles.input} list="donor-programmes" value={form.programme} onChange={(e) => setForm({ ...form, programme: e.target.value })} placeholder="Choose or enter a programme, e.g. CS" />
+                <datalist id="donor-programmes">
+                  {PROGRAMMES.map((programme) => <option key={programme} value={programme} />)}
+                </datalist>
+              </>
             </Field>
           </div>
           <Field label="Transaction ID (optional, speeds up verification)">
-            <input style={styles.input} value={form.ref} onChange={(e) => setForm({ ...form, ref: e.target.value })} />
+            <input style={styles.input} value={form.ref} onChange={(e) => setForm({ ...form, ref: e.target.value })} placeholder="e.g. TXN00123456" />
           </Field>
           <Field label="Screenshot of your payment (required)">
             {screenshot ? (
@@ -960,10 +984,10 @@ function AccountsEditor({ accounts, onChange }) {
             </div>
             <div style={styles.formRow2} className="cf-form-row2">
               <Field label="Account number">
-                <input style={styles.input} value={acc.number} onChange={(e) => setAccount(type, { number: e.target.value })} />
+                <input style={styles.input} value={acc.number} onChange={(e) => setAccount(type, { number: e.target.value })} placeholder="e.g. 0300-1234567" />
               </Field>
               <Field label="Account title">
-                <input style={styles.input} value={acc.title} onChange={(e) => setAccount(type, { title: e.target.value })} />
+                <input style={styles.input} value={acc.title} onChange={(e) => setAccount(type, { title: e.target.value })} placeholder="e.g. Ayesha Khan" />
               </Field>
             </div>
             <Field label="Scan & Pay QR (optional, but makes scanning actually work)">
@@ -993,7 +1017,7 @@ function AccountsEditor({ accounts, onChange }) {
 function NewCampaignForm({ onCancel, onCreate }) {
   const [form, setForm] = useState({
     title: "", description: "", goal: "",
-    venue: "", eventDate: "",
+    venue: "", venueUrl: "", eventDate: "", perPersonAmount: "",
   });
   const [themeId, setThemeId] = useState("general");
   const [themeTouched, setThemeTouched] = useState(false);
@@ -1049,7 +1073,14 @@ function NewCampaignForm({ onCancel, onCreate }) {
     setError("");
     setSubmitting(true);
     try {
-      await onCreate({ ...form, goal: Number(form.goal) || 0, images, accounts: validAccounts, theme: themeId });
+      await onCreate({
+        ...form,
+        goal: Number(form.goal) || 0,
+        perPersonAmount: Number(form.perPersonAmount) || 0,
+        images,
+        accounts: validAccounts,
+        theme: themeId,
+      });
     } finally {
       setSubmitting(false);
     }
@@ -1061,10 +1092,10 @@ function NewCampaignForm({ onCancel, onCreate }) {
       <h1 style={styles.h1} className="cf-h1">New event</h1>
       <form onSubmit={submit} style={styles.form}>
         <Field label="Event title">
-          <input style={styles.input} value={form.title} onChange={(e) => handleTitleChange(e.target.value)} />
+          <input style={styles.input} value={form.title} onChange={(e) => handleTitleChange(e.target.value)} placeholder="e.g. Spring Cultural Night" />
         </Field>
         <Field label="Description">
-          <textarea style={{ ...styles.input, minHeight: 70, resize: "vertical" }} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="What the money is for" />
+          <textarea style={{ ...styles.input, minHeight: 70, resize: "vertical" }} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="e.g. Contributions for refreshments and stage setup" />
         </Field>
 
         <div style={styles.sectionDivider}>Theme</div>
@@ -1091,12 +1122,18 @@ function NewCampaignForm({ onCancel, onCreate }) {
         </div>
 
         <Field label="Goal amount (optional)">
-          <input style={styles.input} type="number" min="0" value={form.goal} onChange={(e) => setForm({ ...form, goal: e.target.value })} />
+          <input style={styles.input} type="number" min="0" value={form.goal} onChange={(e) => setForm({ ...form, goal: e.target.value })} placeholder="e.g. 50000" />
         </Field>
 
         <div style={styles.sectionDivider}>Schedule & venue</div>
         <Field label="Venue / location">
-          <input style={styles.input} value={form.venue} onChange={(e) => setForm({ ...form, venue: e.target.value })} />
+          <input style={styles.input} value={form.venue} onChange={(e) => setForm({ ...form, venue: e.target.value })} placeholder="e.g. Main Auditorium" />
+        </Field>
+        <Field label="Google Maps link (optional)">
+          <input style={styles.input} type="url" value={form.venueUrl} onChange={(e) => setForm({ ...form, venueUrl: e.target.value })} placeholder="https://maps.google.com/..." />
+        </Field>
+        <Field label="Suggested amount per person (optional)">
+          <input style={styles.input} type="number" min="0" value={form.perPersonAmount} onChange={(e) => setForm({ ...form, perPersonAmount: e.target.value })} placeholder="e.g. 500" />
         </Field>
         <Field label="Event date (when will the event happen)">
           <input style={styles.input} type="datetime-local" value={form.eventDate} onChange={(e) => setForm({ ...form, eventDate: e.target.value })} />
@@ -1137,7 +1174,8 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onDelete, onU
   const [imgError, setImgError] = useState("");
   const [editingSchedule, setEditingSchedule] = useState(false);
   const [scheduleForm, setScheduleForm] = useState({
-    venue: campaign.venue || "", eventDate: campaign.eventDate || "",
+    venue: campaign.venue || "", venueUrl: campaign.venueUrl || "",
+    eventDate: campaign.eventDate || "", perPersonAmount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
   });
   const [themeDraft, setThemeDraft] = useState(campaign.theme || "general");
 
@@ -1177,14 +1215,23 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onDelete, onU
     : donations;
 
   const startEditSchedule = () => {
-    setScheduleForm({ venue: campaign.venue || "", eventDate: campaign.eventDate || "" });
+    setScheduleForm({
+      venue: campaign.venue || "", venueUrl: campaign.venueUrl || "",
+      eventDate: campaign.eventDate || "", perPersonAmount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
+    });
     setThemeDraft(campaign.theme || "general");
     setEditingSchedule(true);
   };
 
   const saveSchedule = (e) => {
     e.preventDefault();
-    onUpdateCampaign({ venue: scheduleForm.venue.trim(), eventDate: scheduleForm.eventDate, theme: themeDraft });
+    onUpdateCampaign({
+      venue: scheduleForm.venue.trim(),
+      venueUrl: scheduleForm.venueUrl.trim(),
+      eventDate: scheduleForm.eventDate,
+      perPersonAmount: Number(scheduleForm.perPersonAmount) || 0,
+      theme: themeDraft,
+    });
     setEditingSchedule(false);
     flash && flash("Event details updated");
   };
@@ -1237,7 +1284,13 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onDelete, onU
             })}
           </div>
           <Field label="Venue / location">
-            <input style={styles.input} value={scheduleForm.venue} onChange={(e) => setScheduleForm({ ...scheduleForm, venue: e.target.value })} />
+            <input style={styles.input} value={scheduleForm.venue} onChange={(e) => setScheduleForm({ ...scheduleForm, venue: e.target.value })} placeholder="e.g. Main Auditorium" />
+          </Field>
+          <Field label="Google Maps link (optional)">
+            <input style={styles.input} type="url" value={scheduleForm.venueUrl} onChange={(e) => setScheduleForm({ ...scheduleForm, venueUrl: e.target.value })} placeholder="https://maps.google.com/..." />
+          </Field>
+          <Field label="Suggested amount per person (optional)">
+            <input style={styles.input} type="number" min="0" value={scheduleForm.perPersonAmount} onChange={(e) => setScheduleForm({ ...scheduleForm, perPersonAmount: e.target.value })} placeholder="e.g. 500" />
           </Field>
           <Field label="Event date (when will the event happen)">
             <input style={styles.input} type="datetime-local" value={scheduleForm.eventDate} onChange={(e) => setScheduleForm({ ...scheduleForm, eventDate: e.target.value })} />
@@ -1255,6 +1308,8 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onDelete, onU
               <div style={{ ...styles.donorName, marginBottom: 2 }}>{theme.label}</div>
               {schedule && <div style={styles.donorDept}>{schedule}</div>}
               <div style={styles.donorDept}>{campaign.venue || "No venue set"}</div>
+              {campaign.venueUrl && <a href={campaign.venueUrl} target="_blank" rel="noopener noreferrer" style={styles.link}>Open in Google Maps ↗</a>}
+              {campaign.perPersonAmount > 0 && <div style={styles.donorDept}>Suggested per person: {currency(campaign.perPersonAmount)}</div>}
             </div>
           </div>
           <button onClick={startEditSchedule} style={styles.secondaryBtn}>Edit</button>
@@ -1576,6 +1631,7 @@ const styles = {
   },
   lead: { fontSize: 14.5, color: "var(--muted)", fontFamily: "'Inter', system-ui, sans-serif", lineHeight: 1.6, margin: "0 0 24px", maxWidth: 560 },
   detailSchedule: { fontSize: 12.5, color: "var(--accent)", fontFamily: "'Inter', system-ui, sans-serif", marginBottom: 8, fontWeight: 600 },
+  link: { display: "inline-block", marginTop: 4, color: "var(--accent)", textDecoration: "underline", fontWeight: 600 },
   grid: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 14 },
   card: {
     textAlign: "left", background: "var(--surface)", border: "none", borderRadius: 16,
