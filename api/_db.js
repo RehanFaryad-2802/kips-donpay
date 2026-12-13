@@ -11,17 +11,23 @@ export const genId = () => crypto.randomBytes(6).toString("hex");
 export async function readDB() {
   const { data, error } = await supabase
     .from("campus_fund")
-    .select("campaigns, donations")
+    .select("*")
     .eq("id", 1)
     .single();
   if (error || !data) return { campaigns: [], donations: [] };
-  return { campaigns: data.campaigns || [], donations: data.donations || [] };
+  return {
+    campaigns: data.campaigns || [],
+    donations: data.donations || [],
+    siteSettings: data.site_settings || undefined,
+  };
 }
 
 export async function writeDB(db) {
+  const updates = { campaigns: db.campaigns, donations: db.donations };
+  if (db.siteSettings !== undefined) updates.site_settings = db.siteSettings;
   const { error } = await supabase
     .from("campus_fund")
-    .update({ campaigns: db.campaigns, donations: db.donations })
+    .update(updates)
     .eq("id", 1);
   if (error) throw error;
 }

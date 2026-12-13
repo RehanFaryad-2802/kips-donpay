@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { QrCode, Plus, ArrowLeft, Shield, Wallet } from "lucide-react";
+import {
+  ArrowLeft, AtSign, Briefcase, Camera, Globe, Link2, MapPin, MessageCircle,
+  Music2, Play, Plus, QrCode, Search, Shield, Users, Wallet,
+} from "lucide-react";
 
 const ACCOUNT_TYPES = ["JazzCash", "Easypaisa", "HBL", "Bank Transfer"];
 const PROGRAMMES = ["IT", "BBA", "Literature", "CS", "Software Engineering", "Electrical Engineering", "MBA", "AI"];
@@ -71,6 +74,26 @@ const fmtTime = (val) => {
 const formatSchedule = (eventDate) => {
   if (!eventDate) return "";
   return `${fmtDate(eventDate)} · ${fmtTime(eventDate)}`;
+};
+
+const getSocialInfo = (url) => {
+  let host = "";
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+  } catch (error) {
+    return { label: "Website", Icon: Link2 };
+  }
+  const isDomain = (domain) => host === domain || host.endsWith(`.${domain}`);
+  if (isDomain("youtube.com") || isDomain("youtu.be")) return { label: "YouTube", Icon: Play };
+  if (isDomain("facebook.com") || isDomain("fb.com")) return { label: "Facebook", Icon: Users };
+  if (isDomain("instagram.com")) return { label: "Instagram", Icon: Camera };
+  if (isDomain("linkedin.com")) return { label: "LinkedIn", Icon: Briefcase };
+  if (isDomain("x.com") || isDomain("twitter.com")) return { label: "X / Twitter", Icon: AtSign };
+  if (isDomain("tiktok.com")) return { label: "TikTok", Icon: Music2 };
+  if (isDomain("whatsapp.com") || isDomain("wa.me")) return { label: "WhatsApp", Icon: MessageCircle };
+  if (isDomain("maps.google.com") || isDomain("goo.gl")) return { label: "Google Maps", Icon: MapPin };
+  if (isDomain("google.com")) return { label: "Google", Icon: Search };
+  return { label: host, Icon: Globe };
 };
 
 const BRAND_ACCENT = { color: "#E9B949", soft: "rgba(233,185,73,0.16)" };
@@ -186,9 +209,12 @@ export default function CampusFund() {
   const [adminLoginError, setAdminLoginError] = useState("");
   const [campaigns, setCampaigns] = useState(null);
   const [donations, setDonations] = useState(null);
+  const [siteSettings, setSiteSettings] = useState({ socialLinks: [] });
+  const [siteSettingsLoadError, setSiteSettingsLoadError] = useState(false);
   const [selected, setSelected] = useState(null); // campaign id
   const [showHistory, setShowHistory] = useState(false);
   const [showNewCampaign, setShowNewCampaign] = useState(false);
+  const [showAdminDonations, setShowAdminDonations] = useState(false);
   const [toast, setToast] = useState(null);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
@@ -205,6 +231,15 @@ export default function CampusFund() {
       setCampaigns(await cRes.json());
       setDonations(await dRes.json());
       setLoadError(false);
+      try {
+        const settingsRes = await fetch(`${API}/site-settings`);
+        if (!settingsRes.ok) throw new Error("Settings request failed");
+        const settings = await settingsRes.json();
+        setSiteSettings({ socialLinks: Array.isArray(settings.socialLinks) ? settings.socialLinks : [] });
+        setSiteSettingsLoadError(false);
+      } catch (error) {
+        setSiteSettingsLoadError(true);
+      }
     } catch (e) {
       setCampaigns([]);
       setDonations([]);
@@ -285,6 +320,23 @@ export default function CampusFund() {
     } catch (e) {
       flash("Could not save that change — reloading");
       load();
+    }
+  };
+
+  const updateSiteSettings = async (settings) => {
+    try {
+      const res = await fetch(`${API}/site-settings`, {
+        method: "PATCH",
+        headers: adminHeaders,
+        body: JSON.stringify(settings),
+      });
+      if (!res.ok) throw new Error("Failed");
+      const saved = await res.json();
+      setSiteSettings(saved);
+      setSiteSettingsLoadError(false);
+      flash("Homepage social links saved");
+    } catch (e) {
+      flash("Could not save homepage links — check the database migration and try again");
     }
   };
 
@@ -405,6 +457,7 @@ export default function CampusFund() {
                 if (role === "admin") {
                   setRole("donor");
                   setSelected(null);
+                  setShowAdminDonations(false);
                 } else {
                   setAdminLoginOpen(true);
                 }
@@ -450,7 +503,7 @@ export default function CampusFund() {
         )}
 
         {role === "donor" && !showHistory && !activeCampaign && (
-          <DonorList campaigns={campaigns} raisedTotal={raisedTotal} onOpen={setSelected} />
+          <DonorList campaigns={campaigns} raisedTotal={raisedTotal} onOpen={setSelected} siteSettings={siteSettings} />
         )}
 
         {role === "donor" && !showHistory && activeCampaign && (
@@ -461,13 +514,26 @@ export default function CampusFund() {
           />
         )}
 
-        {role === "admin" && !showNewCampaign && !activeCampaign && (
+        {role === "admin" && !showNewCampaign && !showAdminDonations && !activeCampaign && (
           <AdminList
             campaigns={campaigns}
             raisedTotal={raisedTotal}
             onNew={() => setShowNewCampaign(true)}
             onOpen={setSelected}
             onSeed={seedDemo}
+            onDonations={() => setShowAdminDonations(true)}
+            siteSettings={siteSettings}
+            siteSettingsLoadError={siteSettingsLoadError}
+            onSaveSiteSettings={updateSiteSettings}
+          />
+        )}
+
+        {role === "admin" && showAdminDonations && (
+          <AdminDonations
+            campaigns={campaigns}
+            donations={donations}
+            onBack={() => setShowAdminDonations(false)}
+            onVerify={verifyDonation}
           />
         )}
 
@@ -487,7 +553,6 @@ export default function CampusFund() {
             }}
             onDelete={() => deleteCampaign(activeCampaign.id)}
             onUpdateCampaign={(patch) => updateCampaign(activeCampaign.id, patch)}
-            onVerify={verifyDonation}
             flash={flash}
           />
         )}
@@ -498,7 +563,7 @@ export default function CampusFund() {
 
 const CLOSED_VISIBLE_MS = 12 * 60 * 60 * 1000; // how long a closed event still shows to donors
 
-function DonorList({ campaigns, raisedTotal, onOpen }) {
+function DonorList({ campaigns, raisedTotal, onOpen, siteSettings }) {
   const visibleCampaigns = campaigns.filter((c) => !c.hiddenFromUsers);
   const open = visibleCampaigns.filter((c) => !c.closed);
   const closed = visibleCampaigns.filter(
@@ -529,7 +594,25 @@ function DonorList({ campaigns, raisedTotal, onOpen }) {
           </div>
         </>
       )}
+      <footer style={styles.homeFooter}>
+        <div>Made by Arslan Faryad</div>
+        {siteSettings.socialLinks.length > 0 && (
+          <div style={styles.socialLinks}>
+            {siteSettings.socialLinks.map((url) => <SocialLink key={url} url={url} />)}
+          </div>
+        )}
+      </footer>
     </div>
+  );
+}
+
+function SocialLink({ url }) {
+  const { label, Icon } = getSocialInfo(url);
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" aria-label={label} title={label} style={styles.socialLink}>
+      <Icon size={17} aria-hidden="true" />
+      <span>{label}</span>
+    </a>
   );
 }
 
@@ -661,6 +744,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
 
   const schedule = formatSchedule(campaign.eventDate);
   const theme = getTheme(campaign.theme);
+  const heroImage = campaign.images && campaign.images.length ? campaign.images[0].dataUrl : "";
   const accounts = campaign.accounts || {};
   const accountTypes = Object.keys(accounts);
   const [payVia, setPayVia] = useState(accountTypes[0] || "");
@@ -746,8 +830,15 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
       <ThemeIntroEffect theme={theme} title={campaign.title} campaignId={campaign.id} />
       <button onClick={onBack} style={styles.backBtn}><ArrowLeft size={16} style={{ marginRight: 6 }} />All events</button>
 
-      <div className="cf-hero-band" style={{ background: theme.grad }}>
-        <span style={styles.heroIcon}>{theme.emoji}</span>
+      <div className="cf-hero-band" style={{ background: heroImage ? "var(--surface)" : theme.grad }}>
+        {heroImage ? (
+          <>
+            <img src={heroImage} alt="" className="cf-event-hero-image" />
+            <div className="cf-event-hero-scrim" />
+          </>
+        ) : (
+          <span style={styles.heroIcon}>{theme.emoji}</span>
+        )}
         <h1 style={styles.heroTitle} className="cf-h1">{campaign.title}</h1>
       </div>
       {(schedule || campaign.venue || campaign.venueUrl) && (
@@ -894,16 +985,25 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
   );
 }
 
-function AdminList({ campaigns, raisedTotal, onNew, onOpen, onSeed }) {
+function AdminList({
+  campaigns, raisedTotal, onNew, onOpen, onSeed, onDonations,
+  siteSettings, siteSettingsLoadError, onSaveSiteSettings,
+}) {
   return (
     <div>
       <div style={styles.adminHeaderRow} className="cf-admin-header-row">
         <h1 style={styles.h1} className="cf-h1">Events</h1>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button onClick={onDonations} style={styles.secondaryBtn}>View donations</button>
           <button onClick={onSeed} style={styles.secondaryBtn}>Load sample data</button>
           <button onClick={onNew} style={styles.primaryBtn}><Plus size={16} style={{ marginRight: 6 }} />New event</button>
         </div>
       </div>
+      <div style={styles.sectionDivider}>Homepage social links</div>
+      {siteSettingsLoadError && (
+        <div style={styles.error}>Homepage links could not be loaded. Check the site-settings database migration and reload.</div>
+      )}
+      <HomepageLinksEditor socialLinks={siteSettings.socialLinks} onSave={onSaveSiteSettings} />
       {campaigns.length === 0 ? (
         <div>
           <EmptyState text="No events yet. Create one, or load sample data to see how it works." />
@@ -936,6 +1036,70 @@ function AdminList({ campaigns, raisedTotal, onNew, onOpen, onSeed }) {
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+function HomepageLinksEditor({ socialLinks, onSave }) {
+  const [links, setLinks] = useState(socialLinks);
+  const [newUrl, setNewUrl] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setLinks(socialLinks);
+  }, [socialLinks]);
+
+  const addLink = () => {
+    const url = newUrl.trim();
+    try {
+      const parsed = new URL(url);
+      if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || links.includes(url)) {
+        throw new Error("Invalid or duplicate URL");
+      }
+      setLinks([...links, url]);
+      setNewUrl("");
+      setError("");
+    } catch (e) {
+      setError("Enter a unique social link beginning with http:// or https://.");
+    }
+  };
+
+  return (
+    <div style={{ ...styles.scheduleBox, flexDirection: "column", alignItems: "stretch", marginBottom: 20 }}>
+      <div style={{ display: "flex", gap: 8 }}>
+        <input
+          style={styles.input}
+          type="url"
+          value={newUrl}
+          onChange={(e) => setNewUrl(e.target.value)}
+          placeholder="e.g. https://youtube.com/@yourchannel"
+          aria-label="Social link URL"
+        />
+        <button type="button" onClick={addLink} style={styles.secondaryBtn}>Add link</button>
+      </div>
+      {error && <div style={styles.error}>{error}</div>}
+      {links.length > 0 && (
+        <div style={styles.adminSocialLinks}>
+          {links.map((url) => (
+            <div key={url} style={styles.adminSocialLink}>
+              <SocialLink url={url} />
+              <button
+                type="button"
+                onClick={() => setLinks(links.filter((link) => link !== url))}
+                style={styles.copyBtn}
+              >
+                Remove
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div style={styles.hint}>Icons are selected automatically from each link. These links appear on the donor home page only.</div>
+      <div>
+        <button type="button" onClick={() => onSave({ socialLinks: links })} style={styles.primaryBtn}>
+          Save homepage links
+        </button>
+      </div>
     </div>
   );
 }
@@ -1226,7 +1390,7 @@ function NewCampaignForm({ onCancel, onCreate }) {
   );
 }
 
-function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisibility, onDelete, onUpdateCampaign, onVerify, flash }) {
+function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisibility, onDelete, onUpdateCampaign, flash }) {
   const total = donations.reduce((s, d) => s + Number(d.amount), 0);
   const images = campaign.images || [];
   const [lightbox, setLightbox] = useState(null);
@@ -1273,18 +1437,6 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
   };
 
   const removeImage = (id) => onUpdateCampaign({ images: images.filter((img) => img.id !== id) });
-
-  const [search, setSearch] = useState("");
-  const filteredDonations = search.trim()
-    ? donations.filter((d) => {
-        const q = search.trim().toLowerCase();
-        return (
-          (d.programme || "").toLowerCase().includes(q) ||
-          (d.donorName || "").toLowerCase().includes(q) ||
-          (d.accountName || "").toLowerCase().includes(q)
-        );
-      })
-    : donations;
 
   const startEditSchedule = () => {
     setScheduleForm({
@@ -1495,66 +1647,106 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
         accounts={campaign.accounts || {}}
         onChange={(accounts) => { onUpdateCampaign({ accounts }); flash && flash("Payment accounts updated"); }}
       />
+    </div>
+  );
+}
 
-      <div style={styles.sectionDivider}>Who's sent ({filteredDonations.length}{search.trim() ? ` of ${donations.length}` : ""})</div>
+function AdminDonations({ campaigns, donations, onBack, onVerify }) {
+  const [search, setSearch] = useState("");
+  const [lightbox, setLightbox] = useState(null);
+  const campaignById = Object.fromEntries(campaigns.map((campaign) => [campaign.id, campaign]));
+  const query = search.trim().toLowerCase();
+  const filteredDonations = query
+    ? donations.filter((donation) => {
+        const campaign = campaignById[donation.campaignId];
+        return [
+          donation.donorName,
+          donation.accountName,
+          donation.programme,
+          donation.ref,
+          donation.paidVia,
+          campaign && campaign.title,
+        ].some((value) => (value || "").toLowerCase().includes(query));
+      })
+    : donations;
+
+  return (
+    <div>
+      <button onClick={onBack} style={styles.backBtn}><ArrowLeft size={16} style={{ marginRight: 6 }} />All events</button>
+      <h1 style={styles.h1} className="cf-h1">Donations</h1>
+      <p style={styles.lead}>Review contributions from all events and verify their payment screenshots.</p>
       <input
-        style={{ ...styles.input, marginBottom: 12 }}
+        style={{ ...styles.input, marginBottom: 16 }}
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        placeholder="Filter by name or programme — e.g. CS, AI, IT"
+        placeholder="Search by donor, programme, event, or transaction ID"
       />
-      {donations.length === 0 ? <EmptyState text="No contributions logged yet." small /> : filteredDonations.length === 0 ? (
-        <EmptyState text="No donations match that filter." small />
+      {filteredDonations.length === 0 ? (
+        <EmptyState text={donations.length ? "No donations match that search." : "No contributions logged yet."} small />
       ) : (
         <ul style={styles.donorList}>
-          {filteredDonations.map((d) => {
-            const status = STATUS_META[d.status] || STATUS_META.unverified;
-            const checkAccount = (campaign.accounts || {})[d.paidVia];
+          {filteredDonations.map((donation) => {
+            const campaign = campaignById[donation.campaignId];
+            const status = STATUS_META[donation.status] || STATUS_META.unverified;
+            const checkAccount = campaign && (campaign.accounts || {})[donation.paidVia];
             return (
-              <li key={d.id} style={{ ...styles.adminDonationRow, alignItems: "flex-start" }}>
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <div style={styles.donorName}>{d.donorName}</div>
-                    <span style={{ ...styles.themeBadge, background: status.soft, color: status.color, padding: "2px 8px" }}>
+              <li key={donation.id} style={{ ...styles.adminDonationRow, alignItems: "flex-start", gap: 14 }}>
+                {donation.screenshot ? (
+                  <button
+                    type="button"
+                    onClick={() => setLightbox(donation.screenshot)}
+                    aria-label={`View ${donation.donorName}'s payment screenshot`}
+                    style={styles.screenshotButton}
+                  >
+                    <img src={donation.screenshot} alt="Payment screenshot" style={styles.donationScreenshot} />
+                  </button>
+                ) : (
+                  <div style={{ ...styles.donationScreenshot, display: "grid", placeItems: "center", color: "var(--muted)", fontSize: 11 }}>
+                    No screenshot
+                  </div>
+                )}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <div style={styles.donorName}>{donation.donorName}</div>
+                    <span style={{ ...styles.themeBadge, background: status.soft, color: status.color, padding: "2px 8px", marginBottom: 0 }}>
                       {status.label}
                     </span>
                   </div>
+                  <div style={styles.donorDept}>{campaign ? campaign.title : "Unknown event"}</div>
                   <div style={styles.donorDept}>
-                    {d.programme}{d.paidVia ? ` · via ${d.paidVia}` : ""}
-                    {d.accountName && d.accountName !== d.donorName ? ` · Sent from: ${d.accountName}` : ""}
-                    {d.ref ? ` · Ref: ${d.ref}` : ""}
+                    {donation.programme}{donation.paidVia ? ` · via ${donation.paidVia}` : ""}
+                    {donation.accountName && donation.accountName !== donation.donorName ? ` · Sent from: ${donation.accountName}` : ""}
+                    {donation.ref ? ` · Ref: ${donation.ref}` : ""}
                   </div>
                   {checkAccount && (
-                    <div style={styles.hint}>Check against: {d.paidVia} {checkAccount.number} ({checkAccount.title})</div>
-                  )}
-                  {d.screenshot && (
-                    <button type="button" onClick={() => setLightbox(d.screenshot)} style={{ ...styles.copyBtn, marginTop: 6, marginLeft: 0 }}>
-                      View screenshot
-                    </button>
+                    <div style={styles.hint}>Check against: {donation.paidVia} {checkAccount.number} ({checkAccount.title})</div>
                   )}
                   <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
-                    {d.status !== "verified" && (
-                      <button type="button" onClick={() => onVerify(d.id, "verified")} style={{ ...styles.secondaryBtn, borderColor: STATUS_META.verified.color, color: STATUS_META.verified.color }}>
+                    {donation.status !== "verified" && (
+                      <button type="button" onClick={() => onVerify(donation.id, "verified")} style={{ ...styles.secondaryBtn, borderColor: STATUS_META.verified.color, color: STATUS_META.verified.color }}>
                         Verify
                       </button>
                     )}
-                    {d.status !== "failed" && (
-                      <button type="button" onClick={() => onVerify(d.id, "failed")} style={{ ...styles.secondaryBtn, borderColor: STATUS_META.failed.color, color: STATUS_META.failed.color }}>
+                    {donation.status !== "failed" && (
+                      <button type="button" onClick={() => onVerify(donation.id, "failed")} style={{ ...styles.secondaryBtn, borderColor: STATUS_META.failed.color, color: STATUS_META.failed.color }}>
                         Mark failed
                       </button>
                     )}
-                    {d.status && d.status !== "unverified" && (
-                      <button type="button" onClick={() => onVerify(d.id, "unverified")} style={styles.secondaryBtn}>
-                        Reset
-                      </button>
+                    {donation.status && donation.status !== "unverified" && (
+                      <button type="button" onClick={() => onVerify(donation.id, "unverified")} style={styles.secondaryBtn}>Reset</button>
                     )}
                   </div>
                 </div>
-                <div style={styles.donorAmount}>{currency(d.amount)}</div>
+                <div style={styles.donorAmount}>{currency(donation.amount)}</div>
               </li>
             );
           })}
         </ul>
+      )}
+      {lightbox && (
+        <div style={styles.lightboxOverlay} onClick={() => setLightbox(null)}>
+          <img src={lightbox} alt="Payment screenshot" style={styles.lightboxImg} />
+        </div>
       )}
     </div>
   );
@@ -1666,8 +1858,11 @@ const fontFace = `
   }
   .cf-hero-band {
     position: relative; border-radius: 16px; overflow: hidden; padding: 28px 24px;
-    display: flex; align-items: center; gap: 16px; margin-bottom: 20px;
+    display: flex; align-items: flex-end; gap: 16px; margin-bottom: 20px; min-height: 280px;
   }
+  .cf-event-hero-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .cf-event-hero-scrim { position: absolute; inset: 0; z-index: 1; background: linear-gradient(0deg, rgba(0,0,0,.78), rgba(0,0,0,.08) 80%); }
+  .cf-hero-band > .cf-h1, .cf-hero-band > span { position: relative; z-index: 2; }
 
   .cf-theme-intro { animation: cf-intro-fade 2.2s ease forwards; }
   .cf-intro-motif { animation: cf-intro-float 1.8s cubic-bezier(.2,.8,.2,1) both; animation-delay: calc(var(--intro-index) * 70ms); }
@@ -1733,6 +1928,7 @@ const fontFace = `
     .cf-theme-grid { grid-template-columns: repeat(2, 1fr) !important; }
     .cf-pay-box { flex-direction: column !important; align-items: stretch !important; text-align: center; padding: 16px !important; }
     .cf-qr { width: 150px !important; height: 150px !important; margin: 0 auto; }
+    .cf-hero-band { min-height: 220px; }
     .cf-grid { grid-template-columns: 1fr !important; }
     .cf-admin-row { flex-direction: column !important; align-items: flex-start !important; }
     .cf-admin-row-right { width: 100%; justify-content: space-between; }
@@ -1814,7 +2010,7 @@ const styles = {
     display: "flex", gap: 20, background: "var(--surface)", border: "1px solid var(--border)",
     borderTop: "3px dashed var(--accent)", borderRadius: 14, padding: 20, marginBottom: 24, alignItems: "center",
   },
-  qrImg: { width: 130, height: 130, borderRadius: 8, background: "#fff", padding: 6, flexShrink: 0 },
+  qrImg: { width: 130, height: 130, borderRadius: 8, background: "#fff", padding: 6, boxSizing: "border-box", objectFit: "contain", flexShrink: 0 },
   payDetails: { flex: 1, minWidth: 0 },
   payRow: {
     display: "flex", justifyContent: "space-between", fontSize: 13.5, fontFamily: "'Inter', system-ui, sans-serif",
@@ -1899,6 +2095,13 @@ const styles = {
   donorName: { fontSize: 13.5, fontWeight: 600 },
   donorDept: { fontSize: 11.5, color: "var(--muted)", marginTop: 2 },
   donorAmount: { fontSize: 15, fontWeight: 600, color: "var(--accent)", fontFamily: "'Manrope', system-ui, sans-serif" },
+  donationScreenshot: { display: "block", width: 110, height: 84, objectFit: "contain", borderRadius: 8, background: "#fff", border: "1px solid var(--border)" },
+  screenshotButton: { padding: 0, border: "none", background: "transparent", cursor: "zoom-in", flexShrink: 0 },
+  homeFooter: { display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 16, marginTop: 44, padding: "20px 0", borderTop: "1px solid var(--border)", color: "var(--muted)", fontSize: 13 },
+  socialLinks: { display: "flex", flexWrap: "wrap", gap: 10 },
+  socialLink: { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--muted)", textDecoration: "none", fontSize: 12.5 },
+  adminSocialLinks: { display: "flex", flexWrap: "wrap", gap: 10 },
+  adminSocialLink: { display: "flex", alignItems: "center", gap: 8, padding: "6px 10px", border: "1px solid var(--border)", borderRadius: 8 },
   closedNotice: {
     background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10, padding: 14,
     fontSize: 13, color: "var(--muted)", fontFamily: "'Inter', system-ui, sans-serif",
