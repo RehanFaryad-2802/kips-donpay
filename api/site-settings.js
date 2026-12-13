@@ -4,6 +4,12 @@ const DEFAULT_SETTINGS = {
   socialLinks: [],
   homeHeading: "What's happening on Kips Collage Skp",
   homeParagraph: "Pick an event, scan the QR code, send what you can, then log it below.",
+  defaultSpamLimitAfter: 3,
+  defaultSpamCooldownHours: 2,
+  defaultProgrammeOptions: ["IT", "BBA", "Literature", "CS", "Software Engineering", "Electrical Engineering", "MBA", "AI"],
+  defaultGoal: 0,
+  defaultPerPersonAmount: 0,
+  defaultOriginalPerPersonAmount: 0,
 };
 
 export default async function handler(req, res) {
@@ -18,6 +24,22 @@ export default async function handler(req, res) {
     const db = await readDB();
     const currentSettings = { ...DEFAULT_SETTINGS, ...(db.siteSettings || {}) };
     const socialLinks = body.socialLinks === undefined ? currentSettings.socialLinks : body.socialLinks;
+    const defaultSpamLimitAfter = body.defaultSpamLimitAfter === undefined
+      ? currentSettings.defaultSpamLimitAfter
+      : Number(body.defaultSpamLimitAfter);
+    const defaultSpamCooldownHours = body.defaultSpamCooldownHours === undefined
+      ? currentSettings.defaultSpamCooldownHours
+      : Number(body.defaultSpamCooldownHours);
+    const defaultProgrammeOptions = body.defaultProgrammeOptions === undefined
+      ? currentSettings.defaultProgrammeOptions
+      : body.defaultProgrammeOptions;
+    const defaultGoal = body.defaultGoal === undefined ? currentSettings.defaultGoal : Number(body.defaultGoal);
+    const defaultPerPersonAmount = body.defaultPerPersonAmount === undefined
+      ? currentSettings.defaultPerPersonAmount
+      : Number(body.defaultPerPersonAmount);
+    const defaultOriginalPerPersonAmount = body.defaultOriginalPerPersonAmount === undefined
+      ? currentSettings.defaultOriginalPerPersonAmount
+      : Number(body.defaultOriginalPerPersonAmount);
     if (
       !Array.isArray(socialLinks) ||
       socialLinks.some((link) => {
@@ -39,12 +61,36 @@ export default async function handler(req, res) {
     ) {
       return res.status(400).json({ error: "Homepage text is too long or invalid" });
     }
+    if (
+      !Number.isInteger(defaultSpamLimitAfter) ||
+      defaultSpamLimitAfter < 1 ||
+      defaultSpamLimitAfter > 100 ||
+      !Number.isFinite(defaultSpamCooldownHours) ||
+      defaultSpamCooldownHours < 1 ||
+      defaultSpamCooldownHours > 720 ||
+      !Array.isArray(defaultProgrammeOptions) ||
+      defaultProgrammeOptions.length > 100 ||
+      defaultProgrammeOptions.some((option) => (
+        typeof option !== "string" || !option.trim() || option.length > 80
+      )) ||
+      [defaultGoal, defaultPerPersonAmount, defaultOriginalPerPersonAmount].some((amount) => (
+        !Number.isFinite(amount) || amount < 0
+      ))
+    ) {
+      return res.status(400).json({ error: "Event defaults are invalid" });
+    }
 
     const settings = {
       ...currentSettings,
       socialLinks: [...new Set(socialLinks.map((link) => link.trim()))],
       homeHeading: body.homeHeading === undefined ? currentSettings.homeHeading : body.homeHeading,
       homeParagraph: body.homeParagraph === undefined ? currentSettings.homeParagraph : body.homeParagraph,
+      defaultSpamLimitAfter,
+      defaultSpamCooldownHours,
+      defaultProgrammeOptions: [...new Set(defaultProgrammeOptions.map((option) => option.trim()))],
+      defaultGoal,
+      defaultPerPersonAmount,
+      defaultOriginalPerPersonAmount,
     };
     await writeDB({ ...db, siteSettings: settings });
     return res.status(200).json(settings);

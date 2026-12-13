@@ -3,6 +3,29 @@ import { ArrowLeft, Globe, Link2, Plus, QrCode, Shield, Wallet } from "lucide-re
 
 const ACCOUNT_TYPES = ["JazzCash", "Easypaisa", "HBL", "Bank Transfer"];
 const PROGRAMMES = ["IT", "BBA", "Literature", "CS", "Software Engineering", "Electrical Engineering", "MBA", "AI"];
+const DEFAULT_SPAM_LIMIT_AFTER = 3;
+const DEFAULT_SPAM_COOLDOWN_HOURS = 2;
+const DEFAULT_HOME_HEADING = "What's happening on Kips Collage Skp";
+const DEFAULT_HOME_PARAGRAPH = "Pick an event, scan the QR code, send what you can, then log it below.";
+const DEFAULT_SITE_SETTINGS = {
+  socialLinks: [],
+  homeHeading: DEFAULT_HOME_HEADING,
+  homeParagraph: DEFAULT_HOME_PARAGRAPH,
+  defaultSpamLimitAfter: DEFAULT_SPAM_LIMIT_AFTER,
+  defaultSpamCooldownHours: DEFAULT_SPAM_COOLDOWN_HOURS,
+  defaultProgrammeOptions: PROGRAMMES,
+  defaultGoal: 0,
+  defaultPerPersonAmount: 0,
+  defaultOriginalPerPersonAmount: 0,
+};
+const normalizeSiteSettings = (settings = {}) => ({
+  ...DEFAULT_SITE_SETTINGS,
+  ...settings,
+  socialLinks: Array.isArray(settings.socialLinks) ? settings.socialLinks : DEFAULT_SITE_SETTINGS.socialLinks,
+  defaultProgrammeOptions: Array.isArray(settings.defaultProgrammeOptions)
+    ? settings.defaultProgrammeOptions
+    : DEFAULT_SITE_SETTINGS.defaultProgrammeOptions,
+});
 
 const STATUS_META = {
   unverified: { label: "Unverified", color: "#D9AF3E", soft: "rgba(217,175,62,0.18)" },
@@ -106,10 +129,6 @@ const MAX_EVENT_IMAGES = 8;
 const DONOR_PROFILE_KEY = "campus-fund-donor-profile";
 const DONATION_COOLDOWN_KEY = "campus-fund-donation-cooldown";
 const DONOR_DEVICE_KEY = "campus-fund-donor-device";
-const DEFAULT_SPAM_LIMIT_AFTER = 3;
-const DEFAULT_SPAM_COOLDOWN_HOURS = 2;
-const DEFAULT_HOME_HEADING = "What's happening on Kips Collage Skp";
-const DEFAULT_HOME_PARAGRAPH = "Pick an event, scan the QR code, send what you can, then log it below.";
 let temporaryDonorDeviceId = "";
 
 const loadDonorProfile = () => {
@@ -270,15 +289,12 @@ export default function CampusFund() {
   const [adminLoginError, setAdminLoginError] = useState("");
   const [campaigns, setCampaigns] = useState(null);
   const [donations, setDonations] = useState(null);
-  const [siteSettings, setSiteSettings] = useState({
-    socialLinks: [],
-    homeHeading: DEFAULT_HOME_HEADING,
-    homeParagraph: DEFAULT_HOME_PARAGRAPH,
-  });
+  const [siteSettings, setSiteSettings] = useState(DEFAULT_SITE_SETTINGS);
   const [siteSettingsLoadError, setSiteSettingsLoadError] = useState(false);
   const [selected, setSelected] = useState(null); // campaign id
   const [showHistory, setShowHistory] = useState(false);
   const [showNewCampaign, setShowNewCampaign] = useState(false);
+  const [showAdminSettings, setShowAdminSettings] = useState(false);
   const [donationCampaignId, setDonationCampaignId] = useState(null);
   const [toast, setToast] = useState(null);
   const [loaded, setLoaded] = useState(false);
@@ -300,11 +316,7 @@ export default function CampusFund() {
         const settingsRes = await fetch(`${API}/site-settings`);
         if (!settingsRes.ok) throw new Error("Settings request failed");
         const settings = await settingsRes.json();
-        setSiteSettings({
-          socialLinks: Array.isArray(settings.socialLinks) ? settings.socialLinks : [],
-          homeHeading: typeof settings.homeHeading === "string" ? settings.homeHeading : DEFAULT_HOME_HEADING,
-          homeParagraph: typeof settings.homeParagraph === "string" ? settings.homeParagraph : DEFAULT_HOME_PARAGRAPH,
-        });
+        setSiteSettings(normalizeSiteSettings(settings));
         setSiteSettingsLoadError(false);
       } catch (error) {
         setSiteSettingsLoadError(true);
@@ -450,15 +462,11 @@ export default function CampusFund() {
       });
       if (!res.ok) throw new Error("Failed");
       const saved = await res.json();
-      setSiteSettings({
-        socialLinks: Array.isArray(saved.socialLinks) ? saved.socialLinks : [],
-        homeHeading: typeof saved.homeHeading === "string" ? saved.homeHeading : DEFAULT_HOME_HEADING,
-        homeParagraph: typeof saved.homeParagraph === "string" ? saved.homeParagraph : DEFAULT_HOME_PARAGRAPH,
-      });
+      setSiteSettings(normalizeSiteSettings(saved));
       setSiteSettingsLoadError(false);
-      flash("Homepage settings saved");
+      flash("Settings saved");
     } catch (e) {
-      flash("Could not save homepage settings — check the database migration and try again");
+      flash("Could not save settings — check the connection and try again");
       throw e;
     }
   };
@@ -600,6 +608,7 @@ export default function CampusFund() {
                   setRole("donor");
                   setSelected(null);
                   setDonationCampaignId(null);
+                  setShowAdminSettings(false);
                 } else {
                   setAdminLoginOpen(true);
                 }
@@ -656,7 +665,17 @@ export default function CampusFund() {
           />
         )}
 
-        {role === "admin" && !showNewCampaign && !donationCampaignId && !activeCampaign && (
+        {role === "admin" && showAdminSettings && !showNewCampaign && !donationCampaignId && !activeCampaign && (
+          <AdminSettings
+            siteSettings={siteSettings}
+            siteSettingsLoadError={siteSettingsLoadError}
+            onBack={() => setShowAdminSettings(false)}
+            onReload={load}
+            onSave={updateSiteSettings}
+          />
+        )}
+
+        {role === "admin" && !showAdminSettings && !showNewCampaign && !donationCampaignId && !activeCampaign && (
           <AdminList
             campaigns={campaigns}
             donations={donations}
@@ -665,9 +684,7 @@ export default function CampusFund() {
             onOpen={setSelected}
             onSeed={seedDemo}
             onDonations={setDonationCampaignId}
-            siteSettings={siteSettings}
-            siteSettingsLoadError={siteSettingsLoadError}
-            onSaveSiteSettings={updateSiteSettings}
+            onSettings={() => setShowAdminSettings(true)}
           />
         )}
 
@@ -685,7 +702,11 @@ export default function CampusFund() {
         )}
 
         {role === "admin" && showNewCampaign && (
-          <NewCampaignForm onCancel={() => setShowNewCampaign(false)} onCreate={addCampaign} />
+          <NewCampaignForm
+            siteSettings={siteSettings}
+            onCancel={() => setShowNewCampaign(false)}
+            onCreate={addCampaign}
+          />
         )}
 
         {role === "admin" && activeCampaign && !showNewCampaign && (
@@ -1332,27 +1353,18 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
 
 function AdminList({
   campaigns, donations, raisedTotal, onNew, onOpen, onSeed, onDonations,
-  siteSettings, siteSettingsLoadError, onSaveSiteSettings,
+  onSettings,
 }) {
   return (
     <div>
       <div style={styles.adminHeaderRow} className="cf-admin-header-row">
         <h1 style={styles.h1} className="cf-h1">Events</h1>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button onClick={onSettings} style={styles.secondaryBtn}>Settings</button>
           <button onClick={onSeed} style={styles.secondaryBtn}>Load sample data</button>
           <button onClick={onNew} style={styles.primaryBtn}><Plus size={16} style={{ marginRight: 6 }} />New event</button>
         </div>
       </div>
-      <div style={styles.sectionDivider}>Homepage social links</div>
-      {siteSettingsLoadError && (
-        <div style={styles.error}>Homepage links could not be loaded. Check the site-settings database migration and reload.</div>
-      )}
-      <HomepageLinksEditor
-        socialLinks={siteSettings.socialLinks}
-        homeHeading={siteSettings.homeHeading}
-        homeParagraph={siteSettings.homeParagraph}
-        onSave={onSaveSiteSettings}
-      />
       {campaigns.length === 0 ? (
         <div>
           <EmptyState text="No events yet. Create one, or load sample data to see how it works." />
@@ -1391,6 +1403,165 @@ function AdminList({
         </div>
       )}
     </div>
+  );
+}
+
+function AdminSettings({ siteSettings, siteSettingsLoadError, onBack, onReload, onSave }) {
+  return (
+    <div style={styles.narrow}>
+      <button onClick={onBack} style={styles.backBtn}>
+        <ArrowLeft size={16} style={{ marginRight: 6 }} />Back to events
+      </button>
+      <h1 style={styles.h1} className="cf-h1">Admin settings</h1>
+      <p style={styles.lead}>Configure homepage content and defaults used when creating future events.</p>
+      {siteSettingsLoadError && (
+        <div style={styles.error}>
+          Settings could not be loaded, so editing is disabled to avoid overwriting saved values.
+          <button type="button" onClick={onReload} style={{ ...styles.secondaryBtn, marginLeft: 10 }}>Retry</button>
+        </div>
+      )}
+      {!siteSettingsLoadError && (
+        <>
+          <div style={styles.sectionDivider}>Homepage</div>
+          <HomepageLinksEditor
+            socialLinks={siteSettings.socialLinks}
+            homeHeading={siteSettings.homeHeading}
+            homeParagraph={siteSettings.homeParagraph}
+            onSave={onSave}
+          />
+          <div style={styles.sectionDivider}>Defaults for new events</div>
+          <EventDefaultsEditor siteSettings={siteSettings} onSave={onSave} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function EventDefaultsEditor({ siteSettings, onSave }) {
+  const [form, setForm] = useState({
+    defaultSpamLimitAfter: String(siteSettings.defaultSpamLimitAfter),
+    defaultSpamCooldownHours: String(siteSettings.defaultSpamCooldownHours),
+    defaultGoal: String(siteSettings.defaultGoal),
+    defaultPerPersonAmount: String(siteSettings.defaultPerPersonAmount),
+    defaultOriginalPerPersonAmount: String(siteSettings.defaultOriginalPerPersonAmount),
+  });
+  const [programmeOptions, setProgrammeOptions] = useState(siteSettings.defaultProgrammeOptions);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setForm({
+      defaultSpamLimitAfter: String(siteSettings.defaultSpamLimitAfter),
+      defaultSpamCooldownHours: String(siteSettings.defaultSpamCooldownHours),
+      defaultGoal: String(siteSettings.defaultGoal),
+      defaultPerPersonAmount: String(siteSettings.defaultPerPersonAmount),
+      defaultOriginalPerPersonAmount: String(siteSettings.defaultOriginalPerPersonAmount),
+    });
+    setProgrammeOptions(siteSettings.defaultProgrammeOptions);
+  }, [siteSettings]);
+
+  const saveDefaults = async (event) => {
+    event.preventDefault();
+    const threshold = Number(form.defaultSpamLimitAfter);
+    const cooldown = Number(form.defaultSpamCooldownHours);
+    const amounts = [
+      form.defaultGoal,
+      form.defaultPerPersonAmount,
+      form.defaultOriginalPerPersonAmount,
+    ].map(Number);
+    if (!Number.isInteger(threshold) || threshold < 1 || threshold > 100) {
+      setError("Spam threshold must be a whole number from 1 to 100.");
+      return;
+    }
+    if (!Number.isFinite(cooldown) || cooldown < 1 || cooldown > 720) {
+      setError("Spam cooldown must be between 1 and 720 hours.");
+      return;
+    }
+    if (amounts.some((amount) => !Number.isFinite(amount) || amount < 0)) {
+      setError("Event default amounts must be zero or more.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await onSave({
+        ...Object.fromEntries(Object.entries(form).map(([key, value]) => [key, Number(value)])),
+        defaultProgrammeOptions: programmeOptions,
+      });
+    } catch (saveError) {
+      setError("Could not save event defaults. Check the connection and try again.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <form onSubmit={saveDefaults} style={{ ...styles.form, ...styles.scheduleBox, flexDirection: "column", alignItems: "stretch" }}>
+      <div style={styles.formRow2} className="cf-form-row2">
+        <Field label="Start cooldown after this many accepted submissions">
+          <input
+            style={styles.input}
+            type="number"
+            min="1"
+            max="100"
+            step="1"
+            value={form.defaultSpamLimitAfter}
+            onChange={(event) => setForm((current) => ({ ...current, defaultSpamLimitAfter: event.target.value }))}
+          />
+        </Field>
+        <Field label="Default cooldown duration (hours)">
+          <input
+            style={styles.input}
+            type="number"
+            min="1"
+            max="720"
+            step="0.5"
+            value={form.defaultSpamCooldownHours}
+            onChange={(event) => setForm((current) => ({ ...current, defaultSpamCooldownHours: event.target.value }))}
+          />
+        </Field>
+      </div>
+      <Field label="Default programme suggestions">
+        <ProgrammeOptionsEditor options={programmeOptions} onChange={setProgrammeOptions} />
+      </Field>
+      <div style={styles.formRow2} className="cf-form-row2">
+        <Field label="Default event goal">
+          <input
+            style={styles.input}
+            type="number"
+            min="0"
+            value={form.defaultGoal}
+            onChange={(event) => setForm((current) => ({ ...current, defaultGoal: event.target.value }))}
+            placeholder="e.g. 50000"
+          />
+        </Field>
+        <Field label="Default suggested amount per person">
+          <input
+            style={styles.input}
+            type="number"
+            min="0"
+            value={form.defaultPerPersonAmount}
+            onChange={(event) => setForm((current) => ({ ...current, defaultPerPersonAmount: event.target.value }))}
+            placeholder="e.g. 2000"
+          />
+        </Field>
+      </div>
+      <Field label="Default original amount before discount">
+        <input
+          style={styles.input}
+          type="number"
+          min="0"
+          value={form.defaultOriginalPerPersonAmount}
+          onChange={(event) => setForm((current) => ({ ...current, defaultOriginalPerPersonAmount: event.target.value }))}
+          placeholder="e.g. 2500"
+        />
+      </Field>
+      {error && <div style={styles.error}>{error}</div>}
+      <button type="submit" style={styles.primaryBtn} disabled={saving}>
+        {saving ? "Saving…" : "Save event defaults"}
+      </button>
+      <div style={styles.hint}>These values prefill newly created events. Existing events keep their own settings and can still be changed individually.</div>
+    </form>
   );
 }
 
@@ -1488,7 +1659,7 @@ function HomepageLinksEditor({ socialLinks, homeHeading, homeParagraph, onSave }
       <div style={styles.hint}>Icons are selected automatically from each link. These links appear on the donor home page only.</div>
       <div>
         <button type="button" onClick={saveLinks} style={styles.primaryBtn} disabled={saving}>
-          {saving ? "Saving…" : "Save homepage links"}
+          {saving ? "Saving…" : "Save homepage settings"}
         </button>
       </div>
     </div>
@@ -1636,12 +1807,21 @@ function AccountsEditor({ accounts, onChange }) {
   );
 }
 
-function NewCampaignForm({ onCancel, onCreate }) {
+function NewCampaignForm({ siteSettings, onCancel, onCreate }) {
   const [form, setForm] = useState({
-    title: "", description: "", goal: "",
-    venue: "", venueUrl: "", eventDate: "", perPersonAmount: "", originalPerPersonAmount: "",
-    spamLimitAfter: DEFAULT_SPAM_LIMIT_AFTER, spamCooldownHours: DEFAULT_SPAM_COOLDOWN_HOURS,
-    programmeOptions: [...PROGRAMMES],
+    title: "",
+    description: "",
+    goal: siteSettings.defaultGoal ? String(siteSettings.defaultGoal) : "",
+    venue: "",
+    venueUrl: "",
+    eventDate: "",
+    perPersonAmount: siteSettings.defaultPerPersonAmount ? String(siteSettings.defaultPerPersonAmount) : "",
+    originalPerPersonAmount: siteSettings.defaultOriginalPerPersonAmount
+      ? String(siteSettings.defaultOriginalPerPersonAmount)
+      : "",
+    spamLimitAfter: siteSettings.defaultSpamLimitAfter || DEFAULT_SPAM_LIMIT_AFTER,
+    spamCooldownHours: siteSettings.defaultSpamCooldownHours || DEFAULT_SPAM_COOLDOWN_HOURS,
+    programmeOptions: [...siteSettings.defaultProgrammeOptions],
   });
   const [themeId, setThemeId] = useState("general");
   const [themeTouched, setThemeTouched] = useState(false);
