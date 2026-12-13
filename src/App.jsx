@@ -24,6 +24,10 @@ const THEMES = [
 ];
 
 const getTheme = (id) => THEMES.find((t) => t.id === id) || THEMES[0];
+const getCampaignBannerImage = (campaign) => {
+  const images = campaign.images || [];
+  return images.find((image) => image.id === campaign.bannerImageId) || images[0] || null;
+};
 
 // Best-effort guess from the event title, so the admin gets a sensible default they can still override.
 const suggestTheme = (title) => {
@@ -304,6 +308,21 @@ export default function CampusFund() {
     }
   };
 
+  const deleteDonation = async (donationId) => {
+    setDonations((prev) => prev.filter((donation) => donation.id !== donationId));
+    try {
+      const res = await fetch(`${API}/donations/${donationId}`, {
+        method: "DELETE",
+        headers: adminHeaders,
+      });
+      if (!res.ok) throw new Error("Failed");
+      flash("Contribution removed");
+    } catch (e) {
+      flash("Could not remove that contribution — reloading");
+      load();
+    }
+  };
+
   const updateCampaign = async (campaignId, patch) => {
     // Optimistic update so photo/theme/schedule edits feel instant.
     setCampaigns((prev) => prev.map((c) => (c.id === campaignId ? { ...c, ...patch } : c)));
@@ -534,6 +553,7 @@ export default function CampusFund() {
             donations={donations.filter((donation) => donation.campaignId === donationCampaignId)}
             onBack={() => setDonationCampaignId(null)}
             onVerify={verifyDonation}
+            onDelete={deleteDonation}
           />
         )}
 
@@ -831,7 +851,8 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
 
   const schedule = formatSchedule(campaign.eventDate);
   const theme = getTheme(campaign.theme);
-  const heroImage = campaign.images && campaign.images.length ? campaign.images[0].dataUrl : "";
+  const bannerImage = getCampaignBannerImage(campaign);
+  const heroImage = bannerImage ? bannerImage.dataUrl : "";
   const accounts = campaign.accounts || {};
   const accountTypes = Object.keys(accounts);
   const [payVia, setPayVia] = useState(accountTypes[0] || "");
@@ -1045,7 +1066,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
               </>
             </Field>
           </div>
-          <Field label="Transaction ID (optional, speeds up verification)">
+          <Field label={<>Transaction ID <span style={styles.optionalLabel}>(optional)</span></>}>
             <input style={styles.input} value={form.ref} onChange={(e) => setForm({ ...form, ref: e.target.value })} placeholder="e.g. TXN00123456" />
           </Field>
           <Field label="Screenshot of your payment (required)">
@@ -1135,6 +1156,7 @@ function HomepageLinksEditor({ socialLinks, onSave }) {
   const [links, setLinks] = useState(socialLinks);
   const [newUrl, setNewUrl] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setLinks(socialLinks);
@@ -1152,6 +1174,15 @@ function HomepageLinksEditor({ socialLinks, onSave }) {
       setError("");
     } catch (e) {
       setError("Enter a unique social link beginning with http:// or https://.");
+    }
+  };
+
+  const saveLinks = async () => {
+    setSaving(true);
+    try {
+      await onSave({ socialLinks: links });
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -1187,8 +1218,8 @@ function HomepageLinksEditor({ socialLinks, onSave }) {
       )}
       <div style={styles.hint}>Icons are selected automatically from each link. These links appear on the donor home page only.</div>
       <div>
-        <button type="button" onClick={() => onSave({ socialLinks: links })} style={styles.primaryBtn}>
-          Save homepage links
+        <button type="button" onClick={saveLinks} style={styles.primaryBtn} disabled={saving}>
+          {saving ? "Saving…" : "Save homepage links"}
         </button>
       </div>
     </div>
@@ -1329,6 +1360,7 @@ function NewCampaignForm({ onCancel, onCreate }) {
   const [themeId, setThemeId] = useState("general");
   const [themeTouched, setThemeTouched] = useState(false);
   const [images, setImages] = useState([]);
+  const [bannerImageId, setBannerImageId] = useState("");
   const [accounts, setAccounts] = useState({});
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -1362,7 +1394,10 @@ function NewCampaignForm({ onCancel, onCreate }) {
     }
   };
 
-  const removeImage = (id) => setImages((prev) => prev.filter((img) => img.id !== id));
+  const removeImage = (id) => {
+    setImages((prev) => prev.filter((img) => img.id !== id));
+    setBannerImageId((prev) => (prev === id ? (images.find((img) => img.id !== id) || {}).id || "" : prev));
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -1385,6 +1420,7 @@ function NewCampaignForm({ onCancel, onCreate }) {
         goal: Number(form.goal) || 0,
         perPersonAmount: Number(form.perPersonAmount) || 0,
         programmeOptions: form.programmeOptions,
+        bannerImageId: bannerImageId || (images[0] && images[0].id) || "",
         images,
         accounts: validAccounts,
         theme: themeId,
@@ -1457,12 +1493,16 @@ function NewCampaignForm({ onCancel, onCreate }) {
         <AccountsEditor accounts={accounts} onChange={setAccounts} />
 
         <div style={styles.sectionDivider}>Event photos (optional)</div>
+        <div style={styles.hint}>Choose which photo appears as the event banner. The first photo is used by default.</div>
         <div style={styles.gallery} className="cf-gallery">
           {images.map((img) => (
-            <div key={img.id} style={styles.galleryThumbWrap}>
-              <img src={img.dataUrl} alt="" style={styles.galleryThumb} />
-              <button type="button" onClick={() => removeImage(img.id)} style={styles.removeImgBtn}>×</button>
-            </div>
+            <BannerImageTile
+              key={img.id}
+              image={img}
+              selected={img.id === (bannerImageId || (images[0] && images[0].id))}
+              onSelect={() => setBannerImageId(img.id)}
+              onRemove={() => removeImage(img.id)}
+            />
           ))}
           {images.length < MAX_EVENT_IMAGES && (
             <label style={styles.uploadTile}>
@@ -1477,6 +1517,29 @@ function NewCampaignForm({ onCancel, onCreate }) {
           <QrCode size={16} style={{ marginRight: 6 }} />{submitting ? "Creating…" : "Create & generate QR"}
         </button>
       </form>
+    </div>
+  );
+}
+
+function BannerImageTile({ image, selected, onSelect, onRemove, onPreview }) {
+  const preview = (
+    <img
+      src={image.dataUrl}
+      alt={selected ? "Selected event banner" : "Event image"}
+      style={styles.galleryThumb}
+    />
+  );
+  return (
+    <div style={styles.bannerImageTile}>
+      {onPreview ? (
+        <button type="button" onClick={onPreview} style={styles.bannerImagePreview}>
+          {preview}
+        </button>
+      ) : preview}
+      <button type="button" onClick={onSelect} style={styles.bannerImageSelect}>
+        {selected ? "Banner image" : "Set as banner"}
+      </button>
+      <button type="button" onClick={onRemove} aria-label="Remove event image" style={styles.removeImgBtn}>×</button>
     </div>
   );
 }
@@ -1527,7 +1590,15 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
     }
   };
 
-  const removeImage = (id) => onUpdateCampaign({ images: images.filter((img) => img.id !== id) });
+  const removeImage = (id) => {
+    const remainingImages = images.filter((img) => img.id !== id);
+    onUpdateCampaign({
+      images: remainingImages,
+      ...(campaign.bannerImageId === id
+        ? { bannerImageId: remainingImages.length ? remainingImages[0].id : "" }
+        : {}),
+    });
+  };
 
   const startEditSchedule = () => {
     setScheduleForm({
@@ -1711,12 +1782,20 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
       )}
 
       <div style={styles.sectionDivider}>Photos</div>
+      <div style={styles.hint}>Choose the event banner image. The first photo is used when no banner is selected.</div>
       <div style={styles.gallery} className="cf-gallery">
         {images.map((img) => (
-          <div key={img.id} style={styles.galleryThumbWrap}>
-            <img src={img.dataUrl} alt="" style={styles.galleryThumb} onClick={() => setLightbox(img.dataUrl)} />
-            <button type="button" onClick={() => removeImage(img.id)} style={styles.removeImgBtn}>×</button>
-          </div>
+          <BannerImageTile
+            key={img.id}
+            image={img}
+            selected={img.id === (campaign.bannerImageId || (images[0] && images[0].id))}
+            onSelect={() => {
+              onUpdateCampaign({ bannerImageId: img.id });
+              flash && flash("Banner image updated");
+            }}
+            onRemove={() => removeImage(img.id)}
+            onPreview={() => setLightbox(img.dataUrl)}
+          />
         ))}
         {images.length < MAX_EVENT_IMAGES && (
           <label style={styles.uploadTile}>
@@ -1742,7 +1821,7 @@ function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisib
   );
 }
 
-function AdminDonations({ campaign, donations, onBack, onVerify }) {
+function AdminDonations({ campaign, donations, onBack, onVerify, onDelete }) {
   const [search, setSearch] = useState("");
   const [lightbox, setLightbox] = useState(null);
   const query = search.trim().toLowerCase();
@@ -1867,6 +1946,17 @@ function AdminDonations({ campaign, donations, onBack, onVerify }) {
                     {donation.status && donation.status !== "unverified" && (
                       <button type="button" onClick={() => onVerify(donation.id, "unverified")} style={styles.secondaryBtn}>Reset</button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.confirm(`Remove ${donation.donorName}'s contribution from "${campaign.title}"? This can't be undone.`)) {
+                          onDelete(donation.id);
+                        }
+                      }}
+                      style={{ ...styles.secondaryBtn, borderColor: "#E08A8A", color: "#E08A8A" }}
+                    >
+                      Remove
+                    </button>
                   </div>
                 </div>
                 <div style={styles.donorAmount}>{currency(donation.amount)}</div>
@@ -2060,7 +2150,7 @@ const fontFace = `
     .cf-form-row2 { grid-template-columns: 1fr !important; gap: 12px !important; }
     .cf-theme-grid { grid-template-columns: repeat(2, 1fr) !important; }
     .cf-pay-box { flex-direction: column !important; align-items: stretch !important; text-align: center; padding: 16px !important; }
-    .cf-qr { width: 99vw !important; max-width: 99vw; height: auto !important; max-height: 72vh; margin: 0; position: relative; left: 50%; transform: translateX(-50%); }
+    .cf-qr { width: 99% !important; max-width: 100%; height: auto !important; max-height: 72vh; margin: 0 auto; position: static; transform: none; align-self: center; }
     .cf-hero-band { min-height: 220px; }
     .cf-grid { grid-template-columns: 1fr !important; }
     .cf-admin-row { flex-direction: column !important; align-items: flex-start !important; }
@@ -2170,6 +2260,9 @@ const styles = {
   },
   gallery: { display: "flex", gap: 10, overflowX: "auto", paddingBottom: 4, marginBottom: 20 },
   galleryThumbWrap: { position: "relative", flexShrink: 0 },
+  bannerImageTile: { position: "relative", display: "flex", flexDirection: "column", gap: 6, width: 120, flexShrink: 0 },
+  bannerImagePreview: { padding: 0, border: "none", background: "transparent", cursor: "zoom-in" },
+  bannerImageSelect: { background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 6, color: "var(--muted)", padding: "5px 4px", fontSize: 10.5, cursor: "pointer", fontFamily: "'Inter', system-ui, sans-serif" },
   galleryThumb: { width: 120, height: 88, objectFit: "cover", borderRadius: 8, border: "1px solid var(--border)", cursor: "pointer", display: "block", background: "var(--surface)" },
   removeImgBtn: {
     position: "absolute", top: -6, right: -6, width: 20, height: 20, borderRadius: "50%",
@@ -2207,6 +2300,7 @@ const styles = {
   formRow2: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 },
   field: { display: "flex", flexDirection: "column", gap: 6 },
   fieldLabel: { fontSize: 12, color: "var(--muted)", fontFamily: "'Inter', system-ui, sans-serif" },
+  optionalLabel: { color: "var(--accent)", fontWeight: 700, marginLeft: 4 },
   input: {
     background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px",
     color: "#EDE6D6", fontSize: 14, fontFamily: "'Inter', system-ui, sans-serif", outline: "none",
