@@ -3,6 +3,7 @@ import { ArrowLeft, Globe, Link2, Plus, QrCode, Shield, Wallet } from "lucide-re
 
 const ACCOUNT_TYPES = ["JazzCash", "Easypaisa", "HBL", "Bank Transfer"];
 const PROGRAMMES = ["IT", "BBA", "Literature", "CS", "Software Engineering", "Electrical Engineering", "MBA", "AI"];
+const SEMESTERS = ["1", "2", "3", "4", "5", "6", "7", "8"];
 const DEFAULT_SPAM_LIMIT_AFTER = 3;
 const DEFAULT_SPAM_COOLDOWN_HOURS = 2;
 const DEFAULT_HOME_HEADING = "What's happening on Kips Collage Skp";
@@ -971,6 +972,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
     name: savedProfile.name || "",
     accountName: savedProfile.accountName || "",
     programme: savedProfile.programme || "",
+    semester: savedProfile.semester ? String(savedProfile.semester) : "",
     amount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
     ref: "",
   });
@@ -982,6 +984,9 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
   const [clock, setClock] = useState(Date.now());
   const [cooldownChecking, setCooldownChecking] = useState(false);
   const [cooldownCheckError, setCooldownCheckError] = useState("");
+  const [customSemester, setCustomSemester] = useState(
+    Boolean(savedProfile.semester && !SEMESTERS.includes(String(savedProfile.semester)))
+  );
 
   useEffect(() => {
     setForm((prev) => ({
@@ -1048,11 +1053,12 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         name: form.name,
         accountName: form.accountName,
         programme: form.programme,
+        semester: form.semester,
       }));
     } catch (error) {
       // The form still works when browser storage is unavailable.
     }
-  }, [form.name, form.accountName, form.programme]);
+  }, [form.name, form.accountName, form.programme, form.semester]);
 
   const schedule = formatSchedule(campaign.eventDate);
   const theme = getTheme(campaign.theme);
@@ -1089,8 +1095,12 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
 
   const submit = async (e) => {
     e.preventDefault();
-    if (!form.name.trim() || !form.accountName.trim() || !form.programme.trim() || !form.amount) {
-      setError("Fill in your name, account name, programme, and the amount.");
+    if (!form.name.trim() || !form.accountName.trim() || !form.programme.trim() || !form.semester || !form.amount) {
+      setError("Fill in your name, account name, programme, semester, and the amount.");
+      return;
+    }
+    if (!Number.isSafeInteger(Number(form.semester)) || Number(form.semester) < 1) {
+      setError("Semester must be a positive whole number.");
       return;
     }
     if (Number(form.amount) <= 0) {
@@ -1110,6 +1120,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         donorName: form.name.trim(),
         accountName: form.accountName.trim(),
         programme: form.programme.trim(),
+        semester: Number(form.semester),
         amount: Number(form.amount),
         ref: form.ref.trim(),
         screenshot,
@@ -1126,6 +1137,7 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
         campaignId: campaign.id,
         campaignTitle: campaign.title,
         amount: Number(form.amount),
+        semester: Number(form.semester),
         date: Date.now(),
         paidVia: payVia,
         status: created.status || "unverified",
@@ -1302,19 +1314,70 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
               <input style={styles.input} type="number" min="1" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder={campaign.perPersonAmount ? String(campaign.perPersonAmount) : "e.g. 500"} />
             </Field>
           </div>
-          <div style={styles.formRow2} className="cf-form-row2">
-            <Field label="Name on your payment account">
-              <input style={styles.input} value={form.accountName} onChange={(e) => setForm({ ...form, accountName: e.target.value })} placeholder="e.g. Ayesha Khan" />
-            </Field>
-            <Field label="Programme">
-              <>
-                <input style={styles.input} list={`donor-programmes-${campaign.id}`} value={form.programme} onChange={(e) => setForm({ ...form, programme: e.target.value })} placeholder="Choose or enter a programme, e.g. CS" />
-                <datalist id={`donor-programmes-${campaign.id}`}>
-                  {(Array.isArray(campaign.programmeOptions) ? campaign.programmeOptions : PROGRAMMES).map((programme) => <option key={programme} value={programme} />)}
-                </datalist>
-              </>
-            </Field>
+          <div style={styles.formRow2} className="cf-form-row2 cf-donor-programme-row">
+            <div style={styles.field}>
+              <label htmlFor={`donor-programme-${campaign.id}`} style={styles.fieldLabel}>Programme</label>
+              <ProgrammeSuggestionInput
+                id={`donor-programme-${campaign.id}`}
+                value={form.programme}
+                options={Array.isArray(campaign.programmeOptions) ? campaign.programmeOptions : PROGRAMMES}
+                onChange={(programme) => setForm((current) => ({ ...current, programme }))}
+              />
+            </div>
+            <div style={styles.field}>
+              <label htmlFor={`donor-semester-${campaign.id}`} style={styles.fieldLabel}>Semester</label>
+              {customSemester ? (
+                <div style={styles.customSemesterControl}>
+                  <input
+                    id={`donor-semester-${campaign.id}`}
+                    style={{ ...styles.input, width: "100%", boxSizing: "border-box" }}
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputMode="numeric"
+                    value={form.semester}
+                    onChange={(event) => setForm((current) => ({ ...current, semester: event.target.value }))}
+                    placeholder="e.g. 9"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomSemester(false);
+                      setForm((current) => ({
+                        ...current,
+                        semester: SEMESTERS.includes(current.semester) ? current.semester : "",
+                      }));
+                    }}
+                    style={styles.secondaryBtn}
+                  >
+                    1–8
+                  </button>
+                </div>
+              ) : (
+                <select
+                  id={`donor-semester-${campaign.id}`}
+                  style={{ ...styles.input, width: "100%", boxSizing: "border-box" }}
+                  value={form.semester}
+                  onChange={(event) => {
+                    if (event.target.value === "custom") {
+                      setCustomSemester(true);
+                      setForm((current) => ({ ...current, semester: "" }));
+                    } else {
+                      setForm((current) => ({ ...current, semester: event.target.value }));
+                    }
+                  }}
+                  required
+                >
+                  <option value="">Select…</option>
+                  {SEMESTERS.map((semester) => <option key={semester} value={semester}>{semester}</option>)}
+                  <option value="custom">Custom number…</option>
+                </select>
+              )}
+            </div>
           </div>
+          <Field label="Name on your payment account">
+            <input style={styles.input} value={form.accountName} onChange={(e) => setForm({ ...form, accountName: e.target.value })} placeholder="e.g. Ayesha Khan" />
+          </Field>
           <Field label={<>Transaction ID <span style={styles.optionalLabel}>(optional)</span></>}>
             <input style={styles.input} value={form.ref} onChange={(e) => setForm({ ...form, ref: e.target.value })} placeholder="e.g. TXN00123456" />
           </Field>
@@ -1346,6 +1409,61 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
             {submitting ? "Sending…" : cooldownChecking ? "Checking timer…" : coolingDown ? "Please wait" : "Log my contribution"}
           </button>
         </form>
+      )}
+    </div>
+  );
+}
+
+function ProgrammeSuggestionInput({ id, value, options, onChange }) {
+  const [open, setOpen] = useState(false);
+  const query = value.trim().toLowerCase();
+  const suggestions = [...new Set(options.filter((option) => typeof option === "string" && option.trim()))]
+    .filter((option) => !query || option.toLowerCase().includes(query));
+
+  return (
+    <div
+      style={styles.programmeInputWrap}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
+      <input
+        id={id}
+        style={{ ...styles.input, width: "100%", boxSizing: "border-box" }}
+        value={value}
+        onChange={(event) => {
+          onChange(event.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        placeholder="Choose or enter a programme"
+        autoComplete="off"
+        aria-expanded={open}
+        aria-controls={`${id}-suggestions`}
+        aria-autocomplete="list"
+      />
+      {open && (
+        <div id={`${id}-suggestions`} style={styles.programmeDropdown} role="listbox">
+          {suggestions.length > 0 ? suggestions.map((programme) => (
+            <button
+              key={programme}
+              type="button"
+              role="option"
+              aria-selected={value === programme}
+              onClick={() => {
+                onChange(programme);
+                setOpen(false);
+              }}
+              style={styles.programmeOption}
+            >
+              {programme}
+            </button>
+          )) : (
+            <div style={styles.programmeEmptyOption}>
+              No matching suggestions. Your typed programme will be used.
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -2637,7 +2755,8 @@ function AdminDonations({
                     </span>
                   </div>
                   <div style={styles.donorDept}>
-                    {donation.programme}{donation.paidVia ? ` · via ${donation.paidVia}` : ""}
+                    {donation.programme}{donation.semester ? ` · Semester ${donation.semester}` : ""}
+                    {donation.paidVia ? ` · via ${donation.paidVia}` : ""}
                     {donation.accountName && donation.accountName !== donation.donorName ? ` · Sent from: ${donation.accountName}` : ""}
                     {donation.ref ? ` · Ref: ${donation.ref}` : ""}
                   </div>
@@ -2729,6 +2848,7 @@ function MyHistory({ onBack }) {
                   </div>
                   <div style={styles.donorDept}>
                     {new Date(h.date).toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric" })}
+                    {h.semester ? ` · Semester ${h.semester}` : ""}
                     {h.paidVia ? ` · via ${h.paidVia}` : ""}
                   </div>
                 </div>
@@ -2876,6 +2996,7 @@ const fontFace = `
     .cf-brand-sub { display: none; }
     .cf-h1 { font-size: 21px !important; }
     .cf-form-row2 { grid-template-columns: 1fr !important; gap: 12px !important; }
+    .cf-donor-programme-row { grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr) !important; gap: 8px !important; }
     .cf-theme-grid { grid-template-columns: repeat(2, 1fr) !important; }
     .cf-pay-box { flex-direction: column !important; align-items: stretch !important; text-align: center; padding: 16px !important; }
     .cf-qr { width: 99% !important; max-width: 100%; height: auto !important; max-height: 72vh; margin: 0 auto; position: static; transform: none; align-self: center; }
@@ -3033,6 +3154,19 @@ const styles = {
   formRow2: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 },
   field: { display: "flex", flexDirection: "column", gap: 6 },
   fieldLabel: { fontSize: 12, color: "var(--muted)", fontFamily: "'Inter', system-ui, sans-serif" },
+  customSemesterControl: { display: "flex", alignItems: "center", gap: 6 },
+  programmeInputWrap: { position: "relative", minWidth: 0 },
+  programmeDropdown: {
+    position: "absolute", top: "calc(100% + 4px)", left: 0, right: 0, zIndex: 20,
+    maxHeight: 190, overflowY: "auto", background: "var(--surface)",
+    border: "1px solid var(--border)", borderRadius: 8, boxShadow: "0 10px 24px rgba(0,0,0,.35)",
+  },
+  programmeOption: {
+    display: "block", width: "100%", padding: "9px 12px", border: 0, borderBottom: "1px solid var(--border)",
+    background: "transparent", color: "var(--text)", textAlign: "left", fontSize: 13,
+    fontFamily: "'Inter', system-ui, sans-serif", cursor: "pointer",
+  },
+  programmeEmptyOption: { padding: "10px 12px", color: "var(--muted)", fontSize: 12 },
   optionalLabel: { color: "var(--accent)", fontWeight: 700, marginLeft: 4 },
   cooldownNotice: { background: "var(--accent-soft)", border: "1px solid var(--accent)", borderRadius: 10, padding: 12, marginBottom: 16, color: "var(--text)", fontSize: 13, lineHeight: 1.5 },
   input: {

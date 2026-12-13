@@ -18,7 +18,7 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "POST") {
-    const { campaignId, donorName, accountName, programme, amount, deviceId } = req.body || {};
+    const { campaignId, donorName, accountName, programme, semester, amount, deviceId } = req.body || {};
     if (
       !campaignId ||
       typeof donorName !== "string" ||
@@ -27,6 +27,8 @@ export default async function handler(req, res) {
       !accountName.trim() ||
       typeof programme !== "string" ||
       !programme.trim() ||
+      !Number.isSafeInteger(Number(semester)) ||
+      Number(semester) < 1 ||
       !Number.isFinite(Number(amount)) ||
       Number(amount) <= 0 ||
       typeof deviceId !== "string" ||
@@ -45,6 +47,7 @@ export default async function handler(req, res) {
     delete donationFields.deviceId;
     const donation = {
       ...donationFields,
+      semester: Number(semester),
       rateLimitIdentityHash: identityHash,
       id: genId(),
       status: "unverified",
