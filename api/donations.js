@@ -1,14 +1,6 @@
-import { readDB, genId, supabase } from "./_db.js";
-import { createHash } from "crypto";
+import { readDB, genId, supabase, donorIdentityHash } from "./_db.js";
 
 const DONATION_COOLDOWN_MS = 2 * 60 * 60 * 1000;
-
-const makeIdentityHash = (donorName, accountName) => {
-  const normalize = (value) => value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
-  return createHash("sha256")
-    .update(`${normalize(donorName)}\0${normalize(accountName)}`)
-    .digest("hex");
-};
 
 export default async function handler(req, res) {
   if (req.method === "GET") {
@@ -28,7 +20,7 @@ export default async function handler(req, res) {
     const donation = { ...req.body, id: genId(), status: "unverified", createdAt: Date.now() };
     const { data, error } = await supabase.rpc("submit_campaign_donation", {
       p_campaign_id: campaignId,
-      p_identity_hash: makeIdentityHash(donorName, accountName),
+      p_identity_hash: donorIdentityHash(donorName, accountName),
       p_donor_name: donorName.trim(),
       p_account_name: accountName.trim(),
       p_donation: donation,

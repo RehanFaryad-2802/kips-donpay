@@ -8,6 +8,13 @@ export const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPAB
 
 export const genId = () => crypto.randomBytes(6).toString("hex");
 
+export const donorIdentityHash = (donorName, accountName) => {
+  const normalize = (value) => String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
+  return crypto.createHash("sha256")
+    .update(`${normalize(donorName)}\0${normalize(accountName)}`)
+    .digest("hex");
+};
+
 export async function readDB() {
   const { data, error } = await supabase
     .from("campus_fund")

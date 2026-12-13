@@ -10,6 +10,7 @@ const STATUS_META = {
   failed: { label: "Failed", color: "#E0645F", soft: "rgba(224,101,95,0.18)" },
   unclear: { label: "Unclear", color: "#63B3ED", soft: "rgba(99,179,237,0.18)" },
   wrong_amount: { label: "Wrong amount", color: "#B794F4", soft: "rgba(183,148,244,0.18)" },
+  removed_spam: { label: "Removed by admin due to spam", color: "#E08A8A", soft: "rgba(224,138,138,0.18)" },
 };
 
 const THEMES = [
@@ -351,6 +352,12 @@ export default function CampusFund() {
     });
     const body = await res.json();
     if (!res.ok) throw new Error(body.error || "Could not update timer");
+    if (patch.removeFromAdmin && Array.isArray(body.removedDonationIds)) {
+      const removedIds = new Set(body.removedDonationIds);
+      setDonations((prev) => prev.map((donation) => (
+        removedIds.has(donation.id) ? { ...donation, status: "removed_spam" } : donation
+      )));
+    }
     return body;
   };
 
@@ -465,7 +472,7 @@ export default function CampusFund() {
 
   const raisedTotal = (campaignId) =>
     donations
-      .filter((d) => d.campaignId === campaignId)
+      .filter((d) => d.campaignId === campaignId && d.status !== "removed_spam")
       .reduce((sum, d) => sum + Number(d.amount || 0), 0);
 
   if (!loaded) {
@@ -916,6 +923,8 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
   const [submitting, setSubmitting] = useState(false);
   const [cooldownUntil, setCooldownUntil] = useState(() => loadDonationCooldown(campaign.id, savedProfile));
   const [clock, setClock] = useState(Date.now());
+  const [cooldownChecking, setCooldownChecking] = useState(false);
+  const [cooldownCheckError, setCooldownCheckError] = useState("");
 
   useEffect(() => {
     setForm((prev) => ({
@@ -925,10 +934,50 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
   }, [campaign.id, campaign.perPersonAmount]);
 
   useEffect(() => {
-    setCooldownUntil(loadDonationCooldown(campaign.id, {
-      name: form.name,
-      accountName: form.accountName,
-    }));
+    let active = true;
+    let debounceTimer;
+    let pollTimer;
+    const donorName = form.name.trim();
+    const accountName = form.accountName.trim();
+    const profile = { name: donorName, accountName };
+
+    if (!donorName || !accountName) {
+      setCooldownUntil(null);
+      setCooldownChecking(false);
+      setCooldownCheckError("");
+      return undefined;
+    }
+
+    const syncCooldown = async (initialCheck) => {
+      if (initialCheck) setCooldownChecking(true);
+      try {
+        const params = new URLSearchParams({ campaignId: campaign.id, donorName, accountName });
+        const response = await fetch(`${API}/donations/limit?${params}`, { cache: "no-store" });
+        if (!response.ok) throw new Error("Timer check failed");
+        const currentLimit = await response.json();
+        if (!active) return;
+        const deadline = currentLimit.blockedUntil ? Date.parse(currentLimit.blockedUntil) : 0;
+        const nextCooldown = !currentLimit.exempt && deadline > Date.now() ? deadline : null;
+        saveDonationCooldown(campaign.id, profile, nextCooldown || 0);
+        setCooldownUntil(nextCooldown);
+        setCooldownCheckError("");
+      } catch (error) {
+        if (active) setCooldownCheckError("Could not check the contribution timer. The server will still enforce it when you submit.");
+      } finally {
+        if (active && initialCheck) setCooldownChecking(false);
+      }
+    };
+
+    setCooldownChecking(true);
+    debounceTimer = setTimeout(() => {
+      syncCooldown(true);
+      pollTimer = setInterval(() => syncCooldown(false), 30000);
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(debounceTimer);
+      clearInterval(pollTimer);
+    };
   }, [campaign.id, form.name, form.accountName]);
 
   useEffect(() => {
@@ -1153,6 +1202,12 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
           You can log your next contribution in <strong>{formatRemainingTime(cooldownUntil, clock)}</strong>.
         </div>
       )}
+      {!campaign.closed && cooldownChecking && (
+        <div style={styles.hint} role="status">Checking contribution timer…</div>
+      )}
+      {!campaign.closed && cooldownCheckError && (
+        <div style={styles.error} role="status">{cooldownCheckError}</div>
+      )}
 
       {campaign.closed ? (
         <div style={styles.closedNotice}>This event is closed and no longer accepting contributions.</div>
@@ -1211,8 +1266,8 @@ function DonorDetail({ campaign, onBack, onSubmit }) {
             {screenshotError && <div style={styles.error}>{screenshotError}</div>}
           </Field>
           {error && <div style={styles.error}>{error}</div>}
-          <button type="submit" style={styles.primaryBtn} disabled={submitting || coolingDown}>
-            {submitting ? "Sending…" : coolingDown ? "Please wait" : "Log my contribution"}
+          <button type="submit" style={styles.primaryBtn} disabled={submitting || coolingDown || cooldownChecking}>
+            {submitting ? "Sending…" : cooldownChecking ? "Checking timer…" : coolingDown ? "Please wait" : "Log my contribution"}
           </button>
         </form>
       )}
@@ -1268,7 +1323,7 @@ function AdminList({
                   </div>
                 </button>
                 <button onClick={() => onDonations(c.id)} style={styles.secondaryBtn}>
-                  Donations ({donations.filter((donation) => donation.campaignId === c.id).length})
+                  Donations ({donations.filter((donation) => donation.campaignId === c.id && donation.status !== "removed_spam").length})
                 </button>
               </div>
             );
@@ -1672,7 +1727,9 @@ function BannerImageTile({ image, selected, onSelect, onRemove, onPreview }) {
 }
 
 function AdminDetail({ campaign, donations, onBack, onToggleClose, onToggleVisibility, onDelete, onUpdateCampaign, flash }) {
-  const total = donations.reduce((s, d) => s + Number(d.amount), 0);
+  const total = donations
+    .filter((donation) => donation.status !== "removed_spam")
+    .reduce((sum, donation) => sum + Number(donation.amount), 0);
   const images = campaign.images || [];
   const [lightbox, setLightbox] = useState(null);
   const [imgError, setImgError] = useState("");
@@ -1991,8 +2048,12 @@ function AdminDonations({
     setRateLimitsError("");
     try {
       const updated = await onUpdateRateLimit(campaign.id, limit.identityHash, patch);
-      setRateLimits((items) => items.map((item) => item.identityHash === updated.identityHash ? updated : item));
-      setCooldownDrafts((drafts) => ({ ...drafts, [updated.identityHash]: Math.ceil(updated.cooldownMs / (60 * 60 * 1000)) }));
+      setRateLimits((items) => updated.removedFromAdmin
+        ? items.filter((item) => item.identityHash !== updated.identityHash)
+        : items.map((item) => item.identityHash === updated.identityHash ? updated : item));
+      if (!updated.removedFromAdmin) {
+        setCooldownDrafts((drafts) => ({ ...drafts, [updated.identityHash]: Math.ceil(updated.cooldownMs / (60 * 60 * 1000)) }));
+      }
     } catch (error) {
       setRateLimitsError(error.message || "Could not update this timer.");
     } finally {
@@ -2001,8 +2062,9 @@ function AdminDonations({
   };
 
   const query = search.trim().toLowerCase();
+  const visibleDonations = donations.filter((donation) => donation.status !== "removed_spam");
   const filteredDonations = query
-    ? donations.filter((donation) => {
+    ? visibleDonations.filter((donation) => {
         return [
           donation.donorName,
           donation.accountName,
@@ -2011,8 +2073,8 @@ function AdminDonations({
           donation.paidVia,
         ].some((value) => String(value || "").toLowerCase().includes(query));
       })
-    : donations;
-  const statusTotals = donations.reduce((totals, donation) => {
+    : visibleDonations;
+  const statusTotals = visibleDonations.reduce((totals, donation) => {
     const status = STATUS_META[donation.status] ? donation.status : "unverified";
     totals[status].count += 1;
     totals[status].amount += Number(donation.amount || 0);
@@ -2036,7 +2098,7 @@ function AdminDonations({
       <p style={styles.lead}>Review this event's contributions and compare their payment screenshots.</p>
       <div style={styles.donationSummaryGrid}>
         <div style={styles.donationSummaryCard}>
-          <div style={styles.donorDept}>Reported total · {donations.length} contributions</div>
+          <div style={styles.donorDept}>Reported total · {visibleDonations.length} contributions</div>
           <div style={styles.donorAmount}>{currency(statusTotals.total)}</div>
         </div>
         <div style={styles.donationSummaryCard}>
@@ -2057,7 +2119,7 @@ function AdminDonations({
       <section style={styles.rateLimitPanel}>
         <h2 style={styles.rateLimitHeading}>Spam protection</h2>
         <p style={styles.rateLimitHelp}>
-          Donors are identified by their entered name and payment-account name. After 3 accepted contributions, they can submit once every 2 hours.
+          Donors are identified by their entered name and payment-account name. Default: after 3 accepted contributions, one more is allowed every 2 hours; admins can change the timer.
         </p>
         {rateLimitsLoading ? (
           <div style={styles.hint}>Loading donor timers…</div>
@@ -2071,8 +2133,24 @@ function AdminDonations({
               return (
                 <li key={limit.identityHash} style={styles.rateLimitRow} className="cf-rate-limit-row">
                   <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={styles.donorName}>{limit.donorName}</div>
-                    <div style={styles.donorDept}>Payment account: {limit.accountName} · {limit.acceptedCount} accepted</div>
+                    <button
+                      type="button"
+                      onClick={() => setSearch(limit.donorName)}
+                      style={styles.rateLimitNameButton}
+                    >
+                      {limit.donorName}
+                    </button>
+                    <div style={styles.donorDept}>
+                      Payment account:{" "}
+                      <button
+                        type="button"
+                        onClick={() => setSearch(limit.accountName)}
+                        style={styles.rateLimitNameButton}
+                      >
+                        {limit.accountName}
+                      </button>
+                      {" · "}{limit.acceptedCount} accepted
+                    </div>
                     <div style={styles.rateLimitState}>
                       {limit.exempt
                         ? "Timer removed"
@@ -2081,7 +2159,7 @@ function AdminDonations({
                           : "Ready for the next submission"}
                     </div>
                   </div>
-                  <div style={styles.rateLimitControls}>
+                  <div style={styles.rateLimitControls} className="cf-rate-limit-controls">
                     <label style={styles.rateLimitInputLabel}>
                       Hours
                       <input
@@ -2116,6 +2194,18 @@ function AdminDonations({
                         Remove timer
                       </button>
                     )}
+                    <button
+                      type="button"
+                      disabled={savingLimit === limit.identityHash}
+                      onClick={() => {
+                        if (window.confirm(`Remove ${limit.donorName}'s spam record from admin? Their matching contributions will be hidden and marked as removed due to spam.`)) {
+                          updateLimit(limit, { removeFromAdmin: true });
+                        }
+                      }}
+                      style={{ ...styles.secondaryBtn, borderColor: "#E08A8A", color: "#E08A8A" }}
+                    >
+                      Remove
+                    </button>
                   </div>
                 </li>
               );
@@ -2131,7 +2221,7 @@ function AdminDonations({
         placeholder="Search this event by donor, programme, or transaction ID"
       />
       {filteredDonations.length === 0 ? (
-        <EmptyState text={donations.length ? "No donations match that search." : "No contributions logged yet."} small />
+        <EmptyState text={visibleDonations.length ? "No donations match that search." : "No contributions logged yet."} small />
       ) : (
         <ul style={styles.donorList}>
           {filteredDonations.map((donation) => {
@@ -2175,7 +2265,7 @@ function AdminDonations({
                       aria-label={`Set status for ${donation.donorName}`}
                       style={styles.statusSelect}
                     >
-                      {Object.entries(STATUS_META).map(([value, metadata]) => (
+                      {Object.entries(STATUS_META).filter(([value]) => value !== "removed_spam").map(([value, metadata]) => (
                         <option key={value} value={value}>{metadata.label}</option>
                       ))}
                     </select>
@@ -2623,6 +2713,7 @@ const styles = {
   rateLimitList: { listStyle: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 12 },
   rateLimitRow: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, borderTop: "1px solid var(--border)", paddingTop: 12 },
   rateLimitState: { fontSize: 11.5, color: "var(--accent)", marginTop: 4 },
+  rateLimitNameButton: { background: "none", border: "none", color: "var(--text)", padding: 0, font: "inherit", cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 2 },
   rateLimitControls: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" },
   rateLimitInputLabel: { display: "flex", alignItems: "center", gap: 6, color: "var(--muted)", fontSize: 11.5 },
   rateLimitInput: {
