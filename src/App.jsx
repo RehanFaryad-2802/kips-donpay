@@ -978,6 +978,7 @@ function DonorDetail({ campaign, siteSettings, onBack, onSubmit }) {
   const [form, setForm] = useState({
     name: savedProfile.name || "",
     accountName: savedProfile.accountName || "",
+    rollNumber: savedProfile.rollNumber || "",
     programme: savedProfile.programme || "",
     semester: savedProfile.semester ? String(savedProfile.semester) : "",
     amount: campaign.perPersonAmount ? String(campaign.perPersonAmount) : "",
@@ -1060,13 +1061,14 @@ function DonorDetail({ campaign, siteSettings, onBack, onSubmit }) {
       localStorage.setItem(DONOR_PROFILE_KEY, JSON.stringify({
         name: form.name,
         accountName: form.accountName,
+        rollNumber: form.rollNumber,
         programme: form.programme,
         semester: form.semester,
       }));
     } catch (error) {
       // The form still works when browser storage is unavailable.
     }
-  }, [form.name, form.accountName, form.programme, form.semester]);
+  }, [form.name, form.accountName, form.rollNumber, form.programme, form.semester]);
 
   const schedule = formatSchedule(campaign.eventDate);
   const theme = getTheme(campaign.theme);
@@ -1139,6 +1141,7 @@ function DonorDetail({ campaign, siteSettings, onBack, onSubmit }) {
         deviceId,
         donorName: form.name.trim(),
         accountName: form.accountName.trim(),
+        rollNumber: form.rollNumber.trim(),
         programme: form.programme.trim(),
         semester: Number(form.semester),
         amount: Number(form.amount),
@@ -1408,6 +1411,16 @@ function DonorDetail({ campaign, siteSettings, onBack, onSubmit }) {
               )}
             </div>
           </div>
+          <Field label={<>Roll number <span style={styles.optionalLabel}>(optional)</span></>}>
+            <input
+              style={styles.input}
+              value={form.rollNumber}
+              maxLength={100}
+              onChange={(e) => setForm({ ...form, rollNumber: e.target.value })}
+              placeholder="e.g. 2023-CS-123"
+              autoComplete="off"
+            />
+          </Field>
           <Field label="Name on your payment account">
             <input style={styles.input} value={form.accountName} onChange={(e) => setForm({ ...form, accountName: e.target.value })} placeholder="e.g. Arslan Faryad" />
           </Field>
@@ -2724,6 +2737,7 @@ function AdminDonations({
           donation.donorName,
           donation.accountName,
           donation.programme,
+          donation.rollNumber,
           donation.ref,
           donation.paidVia,
         ].some((value) => String(value || "").toLowerCase().includes(query));
@@ -2941,6 +2955,7 @@ function AdminDonations({
                   </div>
                   <div style={styles.donorDept}>
                     {donation.programme}{donation.semester ? ` · Semester ${donation.semester}` : ""}
+                    {donation.rollNumber ? ` · Roll no: ${donation.rollNumber}` : ""}
                     {donation.paidVia ? ` · via ${donation.paidVia}` : ""}
                     {donation.paidVia === "Cash" && donation.cashRecipient ? ` · Handed cash to: ${donation.cashRecipient}` : ""}
                     {donation.accountName && donation.accountName !== donation.donorName ? ` · Sent from: ${donation.accountName}` : ""}

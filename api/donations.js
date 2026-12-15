@@ -19,7 +19,7 @@ export default async function handler(req, res) {
 
   if (req.method === "POST") {
     const {
-      campaignId, donorName, accountName, programme, semester, amount, deviceId,
+      campaignId, donorName, accountName, rollNumber, programme, semester, amount, deviceId,
       paidVia, cashRecipient, screenshot,
     } = req.body || {};
     if (
@@ -28,6 +28,9 @@ export default async function handler(req, res) {
       !donorName.trim() ||
       typeof accountName !== "string" ||
       !accountName.trim() ||
+      (rollNumber !== undefined && rollNumber !== null && (
+        typeof rollNumber !== "string" || rollNumber.length > 100
+      )) ||
       typeof programme !== "string" ||
       !programme.trim() ||
       !Number.isSafeInteger(Number(semester)) ||
@@ -69,6 +72,7 @@ export default async function handler(req, res) {
     delete donationFields.deviceId;
     const donation = {
       ...donationFields,
+      rollNumber: typeof rollNumber === "string" ? rollNumber.trim() : "",
       semester: Number(semester),
       screenshot: isCashDonation ? null : screenshot,
       cashRecipient: isCashDonation ? cashRecipient.trim() : "",
