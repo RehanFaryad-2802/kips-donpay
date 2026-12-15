@@ -1411,7 +1411,7 @@ function DonorDetail({ campaign, siteSettings, onBack, onSubmit }) {
               )}
             </div>
           </div>
-          <Field label={<>Roll number <span style={styles.optionalLabel}>(optional)</span></>}>
+          <Field label={<>Roll number <span style={styles.optionalLabel}></span></>}>
             <input
               style={styles.input}
               value={form.rollNumber}
@@ -1419,6 +1419,7 @@ function DonorDetail({ campaign, siteSettings, onBack, onSubmit }) {
               onChange={(e) => setForm({ ...form, rollNumber: e.target.value })}
               placeholder="e.g. 2023-CS-123"
               autoComplete="off"
+              required
             />
           </Field>
           <Field label="Name on your payment account">
