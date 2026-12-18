@@ -3358,7 +3358,7 @@ const fontFace = `
   .cf-skeleton-card-copy { width: calc(100% - 36px); height: 13px; margin: 8px 18px; }
   .cf-skeleton-card-copy.short { width: 48%; }
   .cf-skeleton-card-button { width: 90px; height: 32px; margin: 16px 18px 18px; }
-  .cf-header { flex-wrap: wrap; gap: 12px; position: relative; z-index: 1; }
+  .cf-header { flex-wrap: wrap; gap: 12px; position: relative; z-index: 20; }
   .cf-form-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
   .cf-pay-box { display: flex; gap: 20px; align-items: center; }
   .cf-admin-row { flex-wrap: wrap; gap: 10px; }
@@ -3513,9 +3513,9 @@ const styles = {
     lineHeight: "16px", textAlign: "center",
   },
   notificationPanel: {
-    position: "fixed", top: 84, right: 16, zIndex: 30,
+    position: "fixed", top: 84, right: 16, zIndex: 1000,
     width: "min(340px, calc(100vw - 32px))", maxHeight: 380, overflowY: "auto", boxSizing: "border-box",
-    background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 12,
+    background: "#15181F", border: "1px solid var(--border)", borderRadius: 12,
     boxShadow: "0 12px 32px rgba(0,0,0,.45)", color: "var(--text)",
   },
   notificationHeader: {
