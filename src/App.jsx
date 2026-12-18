@@ -775,7 +775,7 @@ export default function CampusFund() {
                 )}
               </button>
               {notificationsOpen && (
-                <div style={styles.notificationPanel}>
+                <div style={styles.notificationPanel} className="cf-notification-panel">
                   <div style={styles.notificationHeader}>
                     <strong>Notifications</strong>
                     <span>{notifications.length}</span>
@@ -3462,6 +3462,10 @@ const fontFace = `
     .cf-admin-header-row { flex-direction: column !important; align-items: stretch !important; gap: 10px; }
     .cf-admin-header-row > div { display: flex; }
     .cf-role-switch button { padding: 7px 10px !important; font-size: 12.5px !important; }
+    .cf-notification-panel {
+      top: 72px !important; right: 12px !important; left: auto !important;
+      width: calc(100vw - 24px) !important; max-height: calc(100vh - 88px) !important;
+    }
     .cf-skeleton-brand { width: 150px; }
     .cf-skeleton-tabs { width: 120px; }
     .cf-rate-limit-row { align-items: flex-start !important; flex-direction: column !important; }
@@ -3509,8 +3513,8 @@ const styles = {
     lineHeight: "16px", textAlign: "center",
   },
   notificationPanel: {
-    position: "absolute", top: "calc(100% + 10px)", right: -4, zIndex: 30,
-    width: "min(340px, calc(100vw - 32px))", maxHeight: 380, overflowY: "auto",
+    position: "fixed", top: 84, right: 16, zIndex: 30,
+    width: "min(340px, calc(100vw - 32px))", maxHeight: 380, overflowY: "auto", boxSizing: "border-box",
     background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 12,
     boxShadow: "0 12px 32px rgba(0,0,0,.45)", color: "var(--text)",
   },
