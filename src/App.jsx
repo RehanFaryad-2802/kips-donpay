@@ -1562,7 +1562,6 @@ function AdminList({
         <h1 style={styles.h1} className="cf-h1">Events</h1>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <button onClick={onSettings} style={styles.secondaryBtn}>Settings</button>
-          <button onClick={onSeed} style={styles.secondaryBtn}>Load sample data</button>
           <button onClick={onNew} style={styles.primaryBtn}><Plus size={16} style={{ marginRight: 6 }} />New event</button>
         </div>
       </div>
