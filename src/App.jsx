@@ -92,6 +92,12 @@ const copyToClipboard = async (text) => {
 const currency = (n) =>
   "Rs " + Number(n || 0).toLocaleString("en-PK");
 
+const base64UrlToUint8Array = (value) => {
+  const padding = "=".repeat((4 - value.length % 4) % 4);
+  const decoded = window.atob((value + padding).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(decoded, (character) => character.charCodeAt(0));
+};
+
 // datetime-local values ("2026-08-14T08:00") are stored as-is and read back as local time.
 const fmtDate = (val) => {
   if (!val) return "";
@@ -301,6 +307,10 @@ export default function CampusFund() {
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationError, setNotificationError] = useState("");
+  const [pushPublicKey, setPushPublicKey] = useState("");
+  const [pushConfigured, setPushConfigured] = useState(false);
+  const [pushStatus, setPushStatus] = useState("idle");
+  const [pushError, setPushError] = useState("");
   const [siteSettings, setSiteSettings] = useState(DEFAULT_SITE_SETTINGS);
   const [siteSettingsLoadError, setSiteSettingsLoadError] = useState(false);
   const [selected, setSelected] = useState(null); // campaign id
@@ -396,6 +406,48 @@ export default function CampusFund() {
       active = false;
       clearInterval(timer);
     };
+  }, [role]);
+
+  useEffect(() => {
+    if (role !== "admin") return undefined;
+    let active = true;
+
+    if (
+      !window.isSecureContext ||
+      !("serviceWorker" in navigator) ||
+      !("PushManager" in window) ||
+      !("Notification" in window)
+    ) {
+      setPushStatus("unsupported");
+      setPushError("Phone push requires HTTPS and a supported browser. On iPhone, add DonPay to your Home Screen first.");
+      return undefined;
+    }
+
+    setPushStatus("checking");
+    setPushError("");
+    Promise.all([
+      fetch(`${API}/push`, { cache: "no-store" }).then(async (response) => {
+        if (!response.ok) throw new Error("Could not load phone notification settings");
+        return response.json();
+      }),
+      navigator.serviceWorker.getRegistration().then((registration) => (
+        registration ? registration.pushManager.getSubscription() : null
+      )),
+    ])
+      .then(([configuration, subscription]) => {
+        if (!active) return;
+        setPushPublicKey(configuration.publicKey || "");
+        setPushConfigured(configuration.configured === true);
+        setPushStatus(subscription ? "enabled" : "disabled");
+        if (!configuration.configured) setPushError("Phone push keys are not configured on the server yet.");
+      })
+      .catch((error) => {
+        if (!active) return;
+        setPushStatus("disabled");
+        setPushError(error.message || "Could not check phone notification support.");
+      });
+
+    return () => { active = false; };
   }, [role]);
 
   const addCampaign = async (campaign) => {
@@ -578,6 +630,58 @@ export default function CampusFund() {
 
   const adminHeaders = { "Content-Type": "application/json", "x-admin-key": adminKey };
 
+  const togglePhoneNotifications = async () => {
+    setPushError("");
+    setPushStatus("working");
+    try {
+      if (pushStatus === "enabled") {
+        const registration = await navigator.serviceWorker.getRegistration();
+        const subscription = registration && await registration.pushManager.getSubscription();
+        if (subscription) {
+          const response = await fetch(`${API}/push`, {
+            method: "DELETE",
+            headers: adminHeaders,
+            body: JSON.stringify({ endpoint: subscription.endpoint }),
+          });
+          const body = await response.json();
+          if (!response.ok) throw new Error(body.error || "Could not disable phone notifications");
+          await subscription.unsubscribe();
+        }
+        setPushStatus("disabled");
+        return;
+      }
+
+      if (!pushConfigured || !pushPublicKey) throw new Error("Phone push keys are not configured on the server yet.");
+      const permission = Notification.permission === "granted"
+        ? "granted"
+        : await Notification.requestPermission();
+      if (permission !== "granted") {
+        throw new Error("Allow notifications in your browser settings to receive phone alerts.");
+      }
+
+      const registration = await navigator.serviceWorker.register("/sw.js");
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: base64UrlToUint8Array(pushPublicKey),
+        });
+      }
+
+      const response = await fetch(`${API}/push`, {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({ subscription: subscription.toJSON() }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "Could not enable phone notifications");
+      setPushStatus("enabled");
+    } catch (error) {
+      setPushStatus(pushStatus === "enabled" ? "enabled" : "disabled");
+      setPushError(error.message || "Could not update phone notification settings.");
+    }
+  };
+
   const raisedTotal = (campaignId) =>
     donations
       .filter((d) => d.campaignId === campaignId && d.status !== "removed_spam")
@@ -675,6 +779,30 @@ export default function CampusFund() {
                   <div style={styles.notificationHeader}>
                     <strong>Notifications</strong>
                     <span>{notifications.length}</span>
+                  </div>
+                  <div style={styles.pushSettings}>
+                    <strong style={styles.notificationTitle}>Phone push notifications</strong>
+                    <div style={styles.notificationDetails}>
+                      Turn on alerts for this device. On iPhone, add DonPay to the Home Screen first, then open it and enable alerts here.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={togglePhoneNotifications}
+                      disabled={pushStatus === "checking" || pushStatus === "working" || pushStatus === "unsupported" || (pushStatus !== "enabled" && (!pushPublicKey || !pushConfigured))}
+                      style={{
+                        ...styles.pushButton,
+                        opacity: pushStatus === "checking" || pushStatus === "working" || pushStatus === "unsupported" || (pushStatus !== "enabled" && (!pushPublicKey || !pushConfigured)) ? 0.55 : 1,
+                      }}
+                    >
+                      {pushStatus === "checking"
+                        ? "Checking..."
+                        : pushStatus === "working"
+                          ? "Updating..."
+                          : pushStatus === "enabled"
+                            ? "Disable on this device"
+                            : "Enable on this device"}
+                    </button>
+                    {pushError && <div style={styles.notificationError}>{pushError}</div>}
                   </div>
                   {notificationError && <div style={styles.notificationError}>{notificationError}</div>}
                   {notifications.length === 0 ? (
@@ -3389,6 +3517,14 @@ const styles = {
   notificationHeader: {
     display: "flex", justifyContent: "space-between", alignItems: "center",
     padding: "12px 14px", borderBottom: "1px solid var(--border)", fontSize: 13,
+  },
+  pushSettings: {
+    display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8,
+    padding: 14, borderBottom: "1px solid var(--border)",
+  },
+  pushButton: {
+    background: "var(--accent-soft)", color: "var(--accent)", border: "1px solid var(--border)",
+    borderRadius: 8, padding: "7px 10px", fontSize: 11.5, fontWeight: 600, cursor: "pointer",
   },
   notificationList: { listStyle: "none", margin: 0, padding: 0 },
   notificationItem: {

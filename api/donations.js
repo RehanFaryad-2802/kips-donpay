@@ -1,4 +1,5 @@
 import { readDB, genId, supabase, rateLimitIdentityHash } from "./_db.js";
+import { sendAdminPushNotification } from "./_push.js";
 
 const DEFAULT_SPAM_LIMIT_AFTER = 3;
 const DEFAULT_SPAM_COOLDOWN_HOURS = 2;
@@ -110,6 +111,11 @@ export default async function handler(req, res) {
     }
     const publicDonation = { ...data.donation };
     delete publicDonation.rateLimitIdentityHash;
+    try {
+      await sendAdminPushNotification(publicDonation, campaign, isCashDonation);
+    } catch (notificationError) {
+      console.error("Could not send admin push notification:", notificationError.message);
+    }
     return res.status(201).json({ ...publicDonation, rateLimit: data.rateLimit });
   }
 
