@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { ArrowLeft, Globe, Link2, Plus, QrCode, Shield, Wallet } from "lucide-react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { ArrowLeft, Bell, Globe, Link2, Plus, QrCode, Shield, Wallet } from "lucide-react";
 
 const ACCOUNT_TYPES = ["JazzCash", "Easypaisa", "HBL", "Bank Transfer"];
 const PROGRAMMES = ["IT", "BBA", "Literature", "CS", "Software Engineering", "Electrical Engineering", "MBA", "AI"];
@@ -296,6 +296,11 @@ export default function CampusFund() {
   const [adminLoginError, setAdminLoginError] = useState("");
   const [campaigns, setCampaigns] = useState(null);
   const [donations, setDonations] = useState(null);
+  const knownDonationIds = useRef(new Set());
+  const [notifications, setNotifications] = useState([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationError, setNotificationError] = useState("");
   const [siteSettings, setSiteSettings] = useState(DEFAULT_SITE_SETTINGS);
   const [siteSettingsLoadError, setSiteSettingsLoadError] = useState(false);
   const [selected, setSelected] = useState(null); // campaign id
@@ -339,6 +344,59 @@ export default function CampusFund() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (role !== "admin") return undefined;
+    let active = true;
+
+    const checkForDonations = async () => {
+      try {
+        const response = await fetch(`${API}/donations?summary=1`, { cache: "no-store" });
+        if (!response.ok) throw new Error("Could not check for new donations");
+        const latestDonations = await response.json();
+        if (!Array.isArray(latestDonations)) throw new Error("Invalid donations response");
+        if (!active) return;
+
+        const newDonations = latestDonations.filter(
+          (donation) => donation.id && !knownDonationIds.current.has(donation.id)
+        );
+        if (newDonations.length > 0) {
+          const donationsResponse = await fetch(`${API}/donations`, { cache: "no-store" });
+          if (!donationsResponse.ok) throw new Error("Could not load new donations");
+          const fullDonations = await donationsResponse.json();
+          if (!Array.isArray(fullDonations)) throw new Error("Invalid donations response");
+          if (!active) return;
+          setDonations(fullDonations);
+        }
+        latestDonations.forEach((donation) => {
+          if (donation.id) knownDonationIds.current.add(donation.id);
+        });
+
+        if (newDonations.length > 0) {
+          setNotifications((current) => [...newDonations.map((donation) => ({
+            id: donation.id,
+            campaignId: donation.campaignId,
+            donorName: donation.donorName || "Someone",
+            semester: donation.semester,
+            amount: donation.amount,
+            hasProof: donation.hasProof,
+          })), ...current].slice(0, 30));
+          setUnreadNotifications((count) => count + newDonations.length);
+        }
+
+        setNotificationError("");
+      } catch (error) {
+        if (active) setNotificationError("Could not check for new payment submissions. Retrying shortly.");
+      }
+    };
+
+    checkForDonations();
+    const timer = setInterval(checkForDonations, 10000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [role]);
 
   const addCampaign = async (campaign) => {
     try {
@@ -511,6 +569,7 @@ export default function CampusFund() {
   const verifyAdmin = async (key) => {
     const res = await fetch(`${API}/admin/verify`, { headers: { "x-admin-key": key } });
     if (!res.ok) throw new Error("Invalid admin key");
+    knownDonationIds.current = new Set(donations.map((donation) => donation.id));
     setAdminKey(key);
     setRole("admin");
     setAdminLoginOpen(false);
@@ -591,6 +650,69 @@ export default function CampusFund() {
           </div>
         </div>
         <div style={styles.roleSwitch} className="cf-role-switch">
+          {role === "admin" && (
+            <div style={styles.notificationWrap}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!notificationsOpen) setUnreadNotifications(0);
+                  setNotificationsOpen(!notificationsOpen);
+                }}
+                style={styles.notificationButton}
+                aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ""}`}
+                aria-expanded={notificationsOpen}
+                title="Notifications"
+              >
+                <Bell size={17} />
+                {unreadNotifications > 0 && (
+                  <span style={styles.notificationBadge}>
+                    {unreadNotifications > 99 ? "99+" : unreadNotifications}
+                  </span>
+                )}
+              </button>
+              {notificationsOpen && (
+                <div style={styles.notificationPanel}>
+                  <div style={styles.notificationHeader}>
+                    <strong>Notifications</strong>
+                    <span>{notifications.length}</span>
+                  </div>
+                  {notificationError && <div style={styles.notificationError}>{notificationError}</div>}
+                  {notifications.length === 0 ? (
+                    <div style={styles.notificationEmpty}>New payment submissions will appear here.</div>
+                  ) : (
+                    <ul style={styles.notificationList}>
+                      {notifications.map((notification) => {
+                        const campaign = campaigns.find((item) => item.id === notification.campaignId);
+                        return (
+                          <li key={notification.id}>
+                            <button
+                              type="button"
+                              style={styles.notificationItem}
+                              onClick={() => {
+                                setNotificationsOpen(false);
+                                setShowAdminSettings(false);
+                                setShowNewCampaign(false);
+                                setSelected(null);
+                                setDonationCampaignId(notification.campaignId);
+                              }}
+                            >
+                              <span style={styles.notificationTitle}>
+                                {notification.hasProof ? "Payment proof received" : "Cash contribution received"}
+                              </span>
+                              <span style={styles.notificationDetails}>
+                                {notification.donorName} · Semester {notification.semester} · {currency(notification.amount)}
+                              </span>
+                              {campaign && <span style={styles.notificationDetails}>{campaign.title}</span>}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           {!adminPortal && role !== "admin" && (
             <>
               <button
@@ -616,6 +738,7 @@ export default function CampusFund() {
                   setSelected(null);
                   setDonationCampaignId(null);
                   setShowAdminSettings(false);
+                  setNotificationsOpen(false);
                 } else {
                   setAdminLoginOpen(true);
                 }
@@ -3246,6 +3369,37 @@ const styles = {
     fontFamily: "'Inter', system-ui, sans-serif", fontWeight: 500,
   },
   roleBtnActive: { background: "var(--accent-soft)", color: "var(--accent)" },
+  notificationWrap: { position: "relative", display: "flex", alignItems: "center" },
+  notificationButton: {
+    position: "relative", display: "flex", alignItems: "center", justifyContent: "center",
+    width: 36, height: 36, border: "none", borderRadius: 8, background: "transparent",
+    color: "var(--text)", cursor: "pointer",
+  },
+  notificationBadge: {
+    position: "absolute", top: 0, right: 0, minWidth: 16, height: 16, padding: "0 3px",
+    borderRadius: 10, background: "#E0645F", color: "#fff", fontSize: 10, fontWeight: 700,
+    lineHeight: "16px", textAlign: "center",
+  },
+  notificationPanel: {
+    position: "absolute", top: "calc(100% + 10px)", right: -4, zIndex: 30,
+    width: "min(340px, calc(100vw - 32px))", maxHeight: 380, overflowY: "auto",
+    background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 12,
+    boxShadow: "0 12px 32px rgba(0,0,0,.45)", color: "var(--text)",
+  },
+  notificationHeader: {
+    display: "flex", justifyContent: "space-between", alignItems: "center",
+    padding: "12px 14px", borderBottom: "1px solid var(--border)", fontSize: 13,
+  },
+  notificationList: { listStyle: "none", margin: 0, padding: 0 },
+  notificationItem: {
+    display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 4, width: "100%",
+    padding: "12px 14px", border: 0, borderBottom: "1px solid var(--border)",
+    background: "transparent", color: "var(--text)", textAlign: "left", cursor: "pointer",
+  },
+  notificationTitle: { fontSize: 12.5, fontWeight: 600, color: "var(--accent)" },
+  notificationDetails: { fontSize: 11.5, color: "var(--muted)", lineHeight: 1.4 },
+  notificationEmpty: { padding: 16, color: "var(--muted)", fontSize: 12, lineHeight: 1.5 },
+  notificationError: { padding: "10px 14px", color: "#E08A8A", fontSize: 11.5 },
   main: { maxWidth: 920, margin: "0 auto", padding: "36px 28px 0" },
   h1: { fontSize: 27, fontWeight: 700, margin: "0 0 8px", letterSpacing: 0.1, fontFamily: "'Manrope', system-ui, sans-serif" },
   themeChip: {

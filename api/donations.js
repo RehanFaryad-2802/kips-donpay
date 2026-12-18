@@ -10,6 +10,16 @@ export default async function handler(req, res) {
     const list = campaignId
       ? db.donations.filter((d) => d.campaignId === campaignId)
       : db.donations;
+    if (req.query.summary === "1") {
+      return res.status(200).json(list.map((item) => ({
+        id: item.id,
+        campaignId: item.campaignId,
+        donorName: item.donorName,
+        semester: item.semester,
+        amount: item.amount,
+        hasProof: Boolean(item.screenshot),
+      })));
+    }
     return res.status(200).json(list.map((item) => {
       const donation = { ...item };
       delete donation.rateLimitIdentityHash;
